@@ -64,11 +64,12 @@ df <- ir_africa %>%
 # nested in class.
 #
 # Why rho per type, from every replicated group: a single rho is badly
-# misspecified. Fitted separately (before the study-year effect), the nine insecticide types range from 0.093
-# (Lambda-cyhalothrin) to 0.256 (Alpha-cypermethrin), and heterogeneity
-# *within* the pyrethroids (I2 = 97%) exceeds that between classes. A common
-# class-level rho (0.164 for both of those types) would overstate one noise
-# floor by 76% and understate the other by 36%.
+# misspecified. Fitted separately (before the study-year effect), the nine
+# insecticide types range from 0.093 (Lambda-cyhalothrin) to 0.256
+# (Alpha-cypermethrin), and heterogeneity *within* the pyrethroids (I2 = 97%)
+# exceeds that between classes. A common class-level rho (0.164 for both of
+# those types) would overstate one noise floor by 76% and understate the other
+# by 36%.
 #
 # The model, for group g (a cell x year x insecticide combination) with assays
 # j, of insecticide type t in class c, each assay from study-year-type k(j)
@@ -85,7 +86,7 @@ df <- ir_africa %>%
 # the incidental parameters problem that joint maximisation over one p_g per
 # group would: most groups hold only two assays. Partial pooling across types
 # shares strength toward the thinly sampled ones - Pirimiphos-methyl and
-# Malathion have about 100 groups each, against 1,157 for Deltamethrin.
+# Malathion have 91 and 55 groups, against 692 for Deltamethrin.
 #
 # Every replicated group is used.
 # restricted to the nine insecticides the model covers: `df` here carries all
