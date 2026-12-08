@@ -8,6 +8,18 @@
 #   irpod status <job>   the job's spec, markers and the end of its log
 #   irpod fetch <job>    download the job's results (not its code or inputs)
 #                        to outputs/pod_jobs/<job>/
+# The hut-trial model and its simulations (#75), from the repository root,
+# whose temporary/hut_model/ holds their large outputs:
+#   irpod hut-sync <fit> ...  upload the fits' model data, temporary/hut_model/
+#                        model_data/<fit>.rds, for run_pod_job.sh hut_fits
+#   irpod hut-fetch <job>     download a hut_fits job's fits and marginal
+#                        likelihoods to temporary/hut_model/fits/ and ml/, and
+#                        its logs to outputs/pod_jobs/<job>/
+#   irpod sim-sync       upload the simulation design, temporary/hut_model/sim/
+#                        design.csv, for run_pod_job.sh sims
+#   irpod sim-fetch      download the simulations' runs and burn-ins to
+#                        temporary/hut_model/sim/runs/ and burn_ins/ (each
+#                        pod's logs: irpod fetch <job>)
 #
 # Credentials: an S3 API key from the RunPod console, as the profile "runpod"
 # in ~/.aws/credentials. The aws command is the one in the virtual environment
@@ -19,6 +31,10 @@ remote=s3://$volume/ir_cube
 s3() {
   "$aws" --profile runpod --region eu-ro-1 \
     --endpoint-url https://s3api-eu-ro-1.runpod.io s3 "$@"
+}
+hut=temporary/hut_model
+repo_root() {
+  [ -f R/hut_model_functions.R ] || { echo "irpod: run from the repository root" >&2; exit 1; }
 }
 job_name() {
   [[ ${1:-} =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]] || {
@@ -44,8 +60,32 @@ case ${1:-} in
     s3 sync "$remote/jobs/$2" "outputs/pod_jobs/$2" \
       --exclude 'R/*' --exclude 'tmb/*' --exclude 'data' --exclude 'data/*'
     ;;
+  hut-sync)
+    repo_root; shift
+    [ $# -gt 0 ] || { echo "irpod: hut-sync <fit> ..." >&2; exit 1; }
+    for f in "$@"; do
+      [[ $f =~ ^[A-Za-z0-9_]+$ ]] || { echo "irpod: invalid fit '$f'" >&2; exit 1; }
+      s3 cp "$hut/model_data/$f.rds" "$remote/hut_model/model_data/"
+    done
+    ;;
+  hut-fetch)
+    repo_root; job_name "${2:-}"
+    s3 sync "$remote/jobs/$2/$hut/fits" "$hut/fits"
+    s3 sync "$remote/jobs/$2/$hut/ml" "$hut/ml"
+    s3 sync "$remote/jobs/$2" "outputs/pod_jobs/$2" \
+      --exclude 'R/*' --exclude 'tmb/*' --exclude 'data' --exclude 'data/*' --exclude 'temporary/*'
+    ;;
+  sim-sync)
+    repo_root
+    s3 cp "$hut/sim/design.csv" "$remote/net_sim/sim/design.csv"
+    ;;
+  sim-fetch)
+    repo_root
+    for d in runs burn_ins; do s3 sync "$remote/net_sim/sim/$d" "$hut/sim/$d"; done
+    echo "runs: $(ls "$hut/sim/runs" | wc -l), burn-ins: $(ls "$hut/sim/burn_ins" | wc -l)"
+    ;;
   *)
-    sed -n '2,15p' "$0" >&2
+    sed -n '2,26p' "$0" >&2
     exit 1
     ;;
 esac

@@ -1,13 +1,17 @@
 # Running fits on RunPod
 
 One greta fit (the full fit or one CV fold) per RunPod CPU pod. The run recipe
-(which folds, inits, post-processing) is in `doc/cv_run_plan.md`.
+(which folds, inits, post-processing) is in `doc/cv_run_plan.md`. The
+hut-trial model's fits and the simulations behind Fig. 5 (#75) run on the
+same image and volume, several R processes per pod: see "The hut-trial model
+and its simulations" below.
 
 ## Image
 
 `docker/Dockerfile`: rocker/geospatial 4.6.1, R packages from a dated posit
 snapshot, greta at `282944f`, python 3.12 with TensorFlow 2.21 and TensorFlow
-Probability 0.25 (`docker/requirements.txt`), OpenBLAS, and sshd taking the
+Probability 0.25 (`docker/requirements.txt`), malariasimulation 3.0.1 (at
+`d315a6c`, for the simulations behind Fig. 5), OpenBLAS, and sshd taking the
 key RunPod passes in `PUBLIC_KEY` (`docker/entrypoint.sh`), with
 `run_pod_job.sh`. It holds software only; the code is
 downloaded per job and the data live on the network volume. Checked against the local
@@ -29,7 +33,8 @@ and `docker push`.
 Network volume `ir-cube` (id `0f6xjzaxch`, EU-RO-1, 50 GB, about $3.50 a
 month), mounted at `/workspace`. Under `/workspace/ir_cube/`: `data/`,
 `temporary/` (the RDS inputs),
-`outputs/` (`bioassay_rho*.csv`) and `jobs/`. Pods must be in EU-RO-1 to
+`outputs/` (`bioassay_rho*.csv`) and `jobs/`; for the hut-trial model,
+`hut_model/model_data/` and `net_sim/`. Pods must be in EU-RO-1 to
 mount it.
 
 | pod | threads | one fit, 4 chains, 2000 + 3000 | cost per fit |
@@ -66,7 +71,7 @@ environment variables:
 
 | variable | value |
 |---|---|
-| `JOB` | the arguments of `run_pod_job.sh`: `<name> fold <experiment> <fold>`, `<name> full`, or `<name> --in <job> -- <command>`, with `--threads`, `--chains`, `--warmup`, `--samples` |
+| `JOB` | the arguments of `run_pod_job.sh`: `<name> fold <experiment> <fold>`, `<name> full`, or `<name> --in <job> -- <command>`, with `--threads`, `--chains`, `--warmup`, `--samples`; or `<name> hut_fits ...` or `<name> sims ...` (below) |
 | `CODE_REF` | the commit to run (a full commit id), downloaded from GitHub |
 | `CODE_REPO` | if not `idem-lab/ir_cube`, e.g. a fork for a PR branch |
 | `IR_CUBE_MODEL_OPTIONS` | an R expression for `dynamical_model_options()`, if not the defaults (population d½ 270); needed for a fold paired with a full fit made with other options |
@@ -102,6 +107,62 @@ finished". At the end of a session, check `list-pods` for pods left running.
 **Interactively**, with ssh (`~/.ssh/runpod_ed25519`, the pod's direct TCP
 port 22), `run_pod_job.sh` runs a job detached, so that it outlives the
 session, with the same variables.
+
+## The hut-trial model and its simulations
+
+The hut-trial model's fits (`R/fit_hut_model.R`) and the simulations behind
+Fig. 5 (`R/net_sim_runs.R`) run as `run_pod_job.sh` jobs of their own kinds,
+from the code of `CODE_REF` like a fit, several R processes at a time. Their
+large outputs are in the repository's `temporary/hut_model/`
+(`doc/hut_model_pipeline.md`), here and in each job's folder; run the `irpod`
+commands below from the repository root.
+
+**Fits and stepping stones.** Make the model data (`Rscript
+R/prep_hut_data.R model_data`), upload the fits' model data, and give a pod
+the job:
+
+```bash
+irpod hut-sync final kform_spline kform_linear   # temporary/hut_model/model_data/<fit>.rds to hut_model/model_data/
+```
+
+`JOB="<name> hut_fits <fit> ... [--ml] [--workers N]"`: each fit
+(`R/fit_hut_model.R fit <fit>`) and, with `--ml`, each of its 20
+stepping-stone rungs (`rung <fit> <k>`), then their sums (`ml <fit>`), N at a
+time (default one per 3 vCPUs: a fit or rung uses about 2.4 cores), e.g.
+`JOB="final hut_fits final"` or
+`JOB="kform hut_fits kform_spline kform_linear --ml"`. The job's
+`temporary/hut_model/` holds copies of the fits' model data, and the fits and
+marginal likelihoods; each task's log is in `logs/`, failed tasks in
+`failures.txt`. Then
+
+```bash
+irpod status <name>
+irpod hut-fetch <name>   # fits and marginal likelihoods to temporary/hut_model/fits/ and ml/, logs to outputs/pod_jobs/<name>/
+```
+
+**Simulations.** Make the design (`Rscript R/net_sim_setup.R design`, after
+both regions' nets), upload it, and give each of N pods the job
+`JOB="<name> sims --pod <p> --pods <N> [--workers W]"`, p = 1..N, e.g. three
+32-vCPU pods `sims1`, `sims2`, `sims3`:
+
+```bash
+irpod sim-sync           # temporary/hut_model/sim/design.csv to net_sim/sim/design.csv
+```
+
+Pod p runs the burn-ins whose position in the design is p modulo N
+(`R/net_sim_runs.R burn_in <burn_in>`), W at a time (default one per vCPU),
+in two passes (the second retries failures; finished branches are skipped),
+and fails if any of its runs is missing. The pods share `net_sim/sim/` on the
+volume, linked as each job's `temporary/hut_model/sim`: the runs and burn-ins
+go to `net_sim/sim/runs/`
+and `burn_ins/`, each burn-in's state to the pod's local disk. Each burn-in
+has its own seeds, so the results do not depend on how the burn-ins are split
+between pods. Then
+
+```bash
+irpod sim-fetch          # runs and burn-ins to temporary/hut_model/sim/runs/ and burn_ins/
+irpod fetch <name>       # each pod's logs
+```
 
 ## Pitfalls
 

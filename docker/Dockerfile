@@ -54,7 +54,8 @@ ENV RETICULATE_PYTHON=/opt/greta-env/bin/python \
     RETICULATE_USE_MANAGED_VENV=no
 
 # R packages, from R/packages.R and the library() and :: calls in the scripts
-# the pipeline runs (fits, folds, predictions, figures, two-stage, scoring).
+# the pipeline runs (fits, folds, predictions, figures, two-stage, scoring, and
+# the hut-trial model's fits: posterior).
 # Packages the base image already has are kept at its versions.
 RUN echo "options(repos = c(CRAN = '${CRAN}'), Ncpus = ${NCPUS})" \
        >> "${R_HOME}/etc/Rprofile.site" \
@@ -73,6 +74,16 @@ RUN MAKEFLAGS=-j${NCPUS} Rscript -e "remotes::install_github( \
        'greta-dev/greta@${GRETA_REF}', upgrade = 'never', \
        dependencies = NA)" \
   && Rscript -e "stopifnot(packageVersion('greta') == '0.6.0.9000')" \
+  && rm -rf /tmp/downloaded_packages
+
+# malariasimulation 3.0.1 at d315a6c, for the transmission simulations behind
+# Fig. 5 (R/net_sim_runs.R); its dependencies from the snapshot
+ARG MALSIM_REF=d315a6c85e7a1805a63cde38b4b2f626ac923b2d
+RUN MAKEFLAGS=-j${NCPUS} Rscript -e "remotes::install_github( \
+       'mrc-ide/malariasimulation@${MALSIM_REF}', upgrade = 'never', \
+       dependencies = NA)" \
+  && Rscript -e "stopifnot(packageVersion('malariasimulation') == '3.0.1', \
+       packageDescription('malariasimulation')\$RemoteSha == '${MALSIM_REF}')" \
   && rm -rf /tmp/downloaded_packages
 
 # sshd: key-only root login, keys from PUBLIC_KEY at start (docker/entrypoint.sh)
