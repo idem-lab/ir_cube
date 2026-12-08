@@ -23,9 +23,9 @@ r_sources <- function(files) {
   while (length(files) > 0) {
     found <- union(found, files)
     calls <- unlist(lapply(files, function(file) {
-      regmatches(readLines(file),
-                 gregexpr("(?<=source\\(\")R/[^\"]+\\.R(?=\"\\))",
-                          readLines(file), perl = TRUE))
+      lines <- readLines(file)
+      regmatches(lines, gregexpr("(?<=source\\(\")R/[^\"]+\\.R(?=\"\\))",
+                                 lines, perl = TRUE))
     }))
     files <- setdiff(unique(calls), found)
   }
