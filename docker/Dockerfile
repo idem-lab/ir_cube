@@ -86,6 +86,14 @@ RUN MAKEFLAGS=-j${NCPUS} Rscript -e "remotes::install_github( \
        packageDescription('malariasimulation')\$RemoteSha == '${MALSIM_REF}')" \
   && rm -rf /tmp/downloaded_packages
 
+# spacefillr 0.4.0, the scrambled Sobol sequences of the simulation design
+# (R/net_sim_setup.R design)
+ARG SPACEFILLR_VERSION=0.4.0
+RUN MAKEFLAGS=-j${NCPUS} Rscript -e "remotes::install_version('spacefillr', \
+       '${SPACEFILLR_VERSION}', repos = '${CRAN}', upgrade = 'never')" \
+  && Rscript -e "stopifnot(packageVersion('spacefillr') == '${SPACEFILLR_VERSION}')" \
+  && rm -rf /tmp/downloaded_packages
+
 # sshd: key-only root login, keys from PUBLIC_KEY at start (docker/entrypoint.sh)
 RUN mkdir -p /run/sshd /root/.ssh \
   && chmod 700 /root/.ssh \

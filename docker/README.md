@@ -11,7 +11,8 @@ and its simulations" below.
 `docker/Dockerfile`: rocker/geospatial 4.6.1, R packages from a dated posit
 snapshot, greta at `282944f`, python 3.12 with TensorFlow 2.21 and TensorFlow
 Probability 0.25 (`docker/requirements.txt`), malariasimulation 3.0.1 (at
-`d315a6c`, for the simulations behind Fig. 5), OpenBLAS, and sshd taking the
+`d315a6c`, for the simulations behind Fig. 5), spacefillr 0.4.0 (the
+simulations' Sobol design), OpenBLAS, and sshd taking the
 key RunPod passes in `PUBLIC_KEY` (`docker/entrypoint.sh`), with
 `run_pod_job.sh`. It holds software only; the code is
 downloaded per job and the data live on the network volume. Checked against the local

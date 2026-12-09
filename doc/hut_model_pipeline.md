@@ -78,10 +78,9 @@ and the count statistics, count simulations and PIT summaries the checks share.
 `R/net_sim_functions.R` holds every simulation setting, with its source, the malariasimulation runs
 (`malsim_parameters()`) and the effectiveness curves from the emulator.
 
-- Set-up (`R/net_sim_setup.R`): `retention` checks the net retention the simulations use against the PMI durability
-  cohorts; `nets <east | west>` makes the nets of each region from the hut model; `design` writes the design, taking
-  the history's nets from both regions' nets.
-- The simulations (`R/net_sim_runs.R`): `burn_in <burn_in>` runs one burn-in and its branches; they were run on eight
+- Set-up (`R/net_sim_setup.R`): `nets <east | west>` makes the nets of each region from the hut model; `design` writes
+  the design (its Sobol sequences from spacefillr), taking the history's nets from both regions' nets.
+- The simulations (`R/net_sim_runs.R`): `burn_in <burn_in>` runs one burn-in and its branches; they were run on seven
   RunPod pods (`run_pod_job.sh`'s `sims` jobs, which set `SIM_STATE_DIR` for the burn-in states; `irpod sim-sync`
   uploads the design and `irpod sim-fetch` copies the results to `temporary/hut_model/sim`; `docker/README.md`).
   `no_nets` runs the simulations without nets.
@@ -110,9 +109,8 @@ and the count statistics, count simulations and PIT summaries the checks share.
   (`data/raw/costs/net_costs.csv`). Which of them go on GitHub is to be decided.
 - Third-party data, read from the repository root's `data/` and `outputs/` (run from a checkout that
   holds the IR cube's data and outputs): the IR cube bioassay records and raster mask behind the nearby
-  bioassays (`data/clean/`), the bioassay overdispersion estimates (`outputs/bioassay_rho_hierarchical.csv`), the
-  DHS/MIS net survey (`data/raw/nets_by_ingredients_20240625.csv`) and the PMI durability-monitoring cohorts
-  (`data/raw/durability`).
+  bioassays (`data/clean/`), the bioassay overdispersion estimates (`outputs/bioassay_rho_hierarchical.csv`) and the
+  DHS/MIS net survey (`data/raw/nets_by_ingredients_20240625.csv`).
 - Fig. 5's IR cube inputs, made by the main pipeline (`README.md`): the two-stage model's maps and fit files
   (`outputs/two_stage/`, `temporary/ingredient_weights.RDS`), the rasters in `data/clean/` (including the net-use
   cubes from `R/prep_net_use_pyrethroid.R`) and `data/raw/UNSD — Methodology.csv`.

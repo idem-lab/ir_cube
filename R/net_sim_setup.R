@@ -1,8 +1,5 @@
 # The set-up of the transmission simulations behind Fig. 5 (#75), one stage per
 # call, from the repository root:
-#   Rscript R/net_sim_setup.R retention           the simulations' net
-#                                                 retention against the PMI
-#                                                 durability cohorts
 #   Rscript R/net_sim_setup.R nets <east | west>  the nets of Fig. 5 from the
 #                                                 hut-trial model, for one
 #                                                 region (with OpenBLAS)
@@ -12,134 +9,7 @@
 source("R/net_sim_functions.R")
 args <- commandArgs(trailingOnly = TRUE)
 stage <- args[1]
-stopifnot(stage %in% c("retention", "nets", "design"))
-
-# ---- retention ---------------------------------------------------------------
-# The simulations' net retention (net_retained(), R/net_sim_functions.R)
-# against the PMI durability-monitoring cohorts (data/raw/durability: one row
-# per cohort net, its status at rounds 0-3, 13 countries; not in git). A net is
-# lost when it is no longer in the household for any reason (given away,
-# discarded or used otherwise, used by family elsewhere, lost; households that
-# moved or refused are censored). At each of rounds 1-3 (about 1, 2 and 3 years
-# after distribution), a net is held if it was seen present at that round or
-# later, and lost if its first loss after it was last seen present came at or
-# before that round; other nets are left out. Printed for each round: the
-# number of nets, their mean time since distribution (months, the round's
-# median where missing), the fraction held, all countries pooled, and the mean
-# of net_retained() at the nets' times.
-if (stage == "retention") {
-  library(data.table)
-  root <- "data/raw/durability"
-  files <- c(
-    BurkinaFaso = "Burkina Faso DM csv datasets/Burkina Faso_cnet_master_m36_anonym.csv",
-    Burundi = "Burundi DM csv datasets/Burundi_cnet_master_m36_anonym.csv",
-    DRC = "DRC DM csv Datasets/DRC_36m_csv/drc_cnet_master_m36.csv",
-    Ghana = "Ghana DM csv datasets/Ghana_cnet_master_m36_anonym.csv",
-    Kenya = "Kenya DM csv datasets/Kenya_cnet_master_m36_anonym.csv",
-    Liberia = "Liberia DM csv datasets/Liberia_cnet_master_m36_anonym.csv",
-    Madagascar = "Madagascar DM csv datasets/Madagascar_cnet_master_m36_anonym.csv",
-    Mozambique = "Mozambique DM csv Datasets/Mozambique DM csv Datasets/Moz 36m csv/moz_cnet_master_m36.csv",
-    Niger = "Niger DM csv datasets/Niger_cnet_master_m36_anonym.csv",
-    Nigeria = "Nigeria DM csv Datasets/Nigeria DM csv Datasets/Nigeria 36m csv/nga_cnet_master_m36.csv",
-    Rwanda = "Rwanda DM csv datasets/Rwanda_cnet_master_m36_anonym.csv",
-    SierraLeone = "Sierra Leone DM csv datasets/Sierra Leone_cnet_master_m36_anonym.csv",
-    Zanzibar = "Zanzibar DM csv datasets/Zanzibar_cnet_master_m36_anonym.csv"
-  )
-
-  # some rows carry an unquoted date "Month D, YYYY" whose comma splits the
-  # field; rejoin it before parsing
-  read_dm <- function(path) {
-    csv_lines <- readLines(path, warn = FALSE, encoding = "latin1")
-    csv_lines <- gsub(
-      ",([A-Z][a-z]+ [0-9]{1,2}), ([0-9]{4})(?=,|$)",
-      ",\\1 \\2",
-      csv_lines,
-      perl = TRUE,
-      useBytes = TRUE
-    )
-    cohort_table <- fread(
-      text = csv_lines,
-      sep = ",",
-      header = TRUE,
-      fill = FALSE,
-      na.strings = c("", "NA", ".")
-    )
-    stopifnot(ncol(cohort_table) == length(strsplit(csv_lines[1], ",")[[1]]))
-    as.data.frame(cohort_table)
-  }
-  # the status codes of a net at a round, from codes or their labels; a net
-  # fails (is lost) with codes fail_codes
-  status_codes <- c(
-    "net present" = 0,
-    "given away to others" = 1,
-    "discarded or used otherwise" = 2,
-    "used by family elsewhere" = 3,
-    "hh moved away or refused" = 4,
-    "net lost unknown reason" = 5,
-    "unknown" = 9
-  )
-  to_code <- function(x) {
-    if (is.numeric(x)) x else unname(status_codes[trimws(x)])
-  }
-  fail_codes <- c(1, 2, 3, 5)
-
-  # each net of each cohort at rounds 1-3: its time since distribution (months),
-  # and whether it was held (FALSE: lost), for the nets held or lost
-  held_by_round <- do.call(
-    rbind,
-    lapply(names(files), function(country) {
-      cohort <- read_dm(file.path(root, files[[country]]))
-      rounds <- (0:3)[paste0("attr", 0:3) %in% names(cohort)]
-      # nets x rounds
-      status <- sapply(rounds, function(round_number) {
-        to_code(cohort[[paste0("attr", round_number)]])
-      })
-      months <- sapply(rounds, function(round_number) {
-        cohort[[paste0("tdistr", round_number)]]
-      })
-      # the last round (index) each net was seen present (0 if never), and its
-      # first loss after that (Inf if none)
-      last_present <- apply(status == 0, 1, function(present) {
-        if (any(present, na.rm = TRUE)) max(which(present)) else 0
-      })
-      first_loss <- sapply(seq_len(nrow(status)), function(i) {
-        lost <- which(
-          seq_along(rounds) > last_present[i] & status[i, ] %in% fail_codes
-        )
-        if (length(lost)) lost[1] else Inf
-      })
-      do.call(
-        rbind,
-        lapply(which(rounds > 0), function(j) {
-          held <- last_present >= j
-          known <- held | first_loss <= j
-          round_months <- months[known, j]
-          round_months[is.na(round_months)] <- median(months[, j], na.rm = TRUE)
-          data.frame(
-            round = rounds[j],
-            months = round_months,
-            held = held[known]
-          )
-        })
-      )
-    })
-  )
-  held_by_round$retained <- net_retained(held_by_round$months * year / 12)
-  cat(sprintf(
-    "Nets held at rounds 1-3, against the simulations' retention (half-life %.2f years, k %g):\n",
-    net_retention_half_life_days / year,
-    net_retention_k
-  ))
-  print(
-    merge(
-      aggregate(held ~ round, held_by_round, length),
-      aggregate(cbind(months, held, retained) ~ round, held_by_round, mean),
-      by = "round",
-      suffixes = c("_nets", "")
-    ),
-    digits = 3
-  )
-}
+stopifnot(stage %in% c("nets", "design"))
 
 # ---- nets --------------------------------------------------------------------
 # The nets of Fig. 5 from the hut-trial model (supplement notes, not in git:
@@ -191,15 +61,16 @@ if (stage == "retention") {
 #   sum_t w(t) [(dn(t) - d_n0(t))^2 + (rn(t) - r_n0(t))^2],
 #   over t = 0, 0.01, ..., 3 years,
 # dn0 and rn0 fixed at the new net's, w(t) trapezoid weights times the fraction
-# of nets still held, S(t) of the simulations' logistic retention
-# (R/net_sim_functions.R). For a given gamman the best rnm is the weighted
-# least-squares value, clamped to rnm_range, the design's range of rnm; gamman
-# (searched over 1-1e6 days) is the minimum of that profile, from the best of a
-# grid of 61 values refined by optimize(). d_n0(t) is insecticide killing only
-# (no background mortality, which malariasimulation has separately), so no floor
-# is subtracted. Checks (printed, and in net_draws_<region>_check.csv): the
-# weighted RMS over age of the misfit of dn, rn and s = 1 - rn - dn; fits at a
-# bound of gamman or rnm; and s, q against the design's ranges.
+# of nets still held, exp(-t / 2.1 years), the simulations' retention
+# (net_retained(), R/net_sim_functions.R). For a given gamman the best rnm is
+# the weighted least-squares value, clamped to rnm_range, the design's range of
+# rnm; gamman (searched over 1-1e6 days) is the minimum of that profile, from
+# the best of a grid of 61 values refined by optimize(). d_n0(t) is insecticide
+# killing only (no background mortality, which malariasimulation has
+# separately), so no floor is subtracted. Checks (printed, and in
+# net_draws_<region>_check.csv): the weighted RMS over age of the misfit of dn,
+# rn and s = 1 - rn - dn; fits at a bound of gamman or rnm; and s, q against the
+# design's ranges.
 #
 # Writes temporary/hut_model/fig5/net_draws_<region>.csv (draw, k, s_<type>,
 # q_<type>, dn0_<type>, rn0_<type>, gamman_<type>, days, rnm_<type>), and
@@ -223,15 +94,11 @@ if (stage == "nets") {
   dual_product <- "PermaNet Dual"
 
   # the decay fit's weights over age: trapezoid weights times the fraction of
-  # nets still held (the simulations' retention, compact_sigmoid(),
-  # R/net_sim_functions.R, in years)
-  retention_end_years <- compact_sigmoid_end(
-    net_retention_half_life_days / year,
-    net_retention_k
-  )
+  # nets still held (the simulations' retention, net_retained(),
+  # R/net_sim_functions.R, in days)
   n_ages <- length(age_years)
   age_weights <- c(0.5, rep(1, n_ages - 2), 0.5) *
-    compact_sigmoid(age_years, net_retention_k, retention_end_years)
+    net_retained(age_years * year)
   age_weights <- age_weights / sum(age_weights)
 
   # --- posterior draws and products -------------------------------------------
@@ -775,10 +642,11 @@ if (stage == "design") {
     rbind,
     lapply(strata$stratum, function(stratum) {
       log_eir_range <- log_eir_ranges[[strata$seasonality[stratum]]]
-      sobol_points <- sobol_4d_owen(n_burn_ins, seed = 1000 + stratum)[,
-        1:2,
-        drop = FALSE
-      ]
+      sobol_points <- spacefillr::generate_sobol_owen_set(
+        n_burn_ins,
+        4,
+        seed = 1000 + stratum
+      )[, 1:2, drop = FALSE]
       data.frame(
         stratum = stratum,
         burn_in_index = seq_len(n_burn_ins),
@@ -803,8 +671,9 @@ if (stage == "design") {
     rbind,
     lapply(seq_len(nrow(burn_ins)), function(i) {
       burn_in_row <- burn_ins[i, ]
-      sobol_points <- sobol_4d_owen(
+      sobol_points <- spacefillr::generate_sobol_owen_set(
         n_sobol,
+        4,
         seed = 5000 + 100 * burn_in_row$stratum + burn_in_row$burn_in_index
       )[seq_len(n_nets), ]
       s_n0 <- c(NA, s_max * sobol_points[, 1])

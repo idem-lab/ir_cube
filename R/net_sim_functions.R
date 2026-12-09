@@ -152,10 +152,8 @@ treatment <- c(AL = 0.242248865, SP_AQ = 0.17369117)
 # retention below (campaign_coverages()), so that use the night after the
 # campaign is the target:
 #   history_use  40%, after each history campaign
-#   net_use      70%, after the switch: the mean, over the 13 PMI
-#                durability-monitoring cohorts, of access at the campaign
-#                (back-cast from the first survey with the retention below)
-#                times the fraction of people with access who used a net
+#   net_use      80%, after the switch (Churcher et al. 2024, Fig. 3: "a new
+#                ITN campaign which initially achieves 80% usage")
 # Each net is described by the probabilities that a new net kills (dn0) or
 # repels (rn0) a mosquito attempting to feed, the mean lifetime gamman (days) of
 # its insecticidal effect and the repelling rnm of a net with no insecticide
@@ -164,38 +162,17 @@ treatment <- c(AL = 0.242248865, SP_AQ = 0.17369117)
 # posterior-mean pyrethroid-only net at the burn-in's bioassay mortality k
 # (R/net_sim_setup.R design); the switch's net is the branch's design net
 # (below).
-#   retention  the fraction of nets still held, malariasimulation's logistic
-#              retention (Bhatt et al. 2015's compact sigmoid) with half-life
-#              2.5 years and k 20, for every net: about the all-cause median
-#              of the PMI durability-monitoring campaign cohorts, whose
-#              fractions of nets held at about 1, 2 and 3 years
-#              R/net_sim_setup.R retention compares with this curve
+#   retention  every net is kept for an exponential time with mean 2.1 years
+#              (MINT: set_bednets.R, invlambda <- 2.1 * year, passed to
+#              malariasimulation's set_bednets() as retention)
 history_use <- 0.4
-net_use <- 0.7
-net_retention_half_life_days <- 2.5 * year
-net_retention_k <- 20
+net_use <- 0.8
+net_retention_mean_days <- 2.1 * year
 
-# Bhatt et al. (2015)'s compact sigmoid, malariasimulation's logistic retention:
-# the fraction of nets still held at time t after distribution, with shape k and
-# all nets lost by time `lifetime` (in t's units); compact_sigmoid_end() gives
-# that lifetime for a half-life
-compact_sigmoid <- function(t, k, lifetime) {
-  time_fraction <- pmin(t / lifetime, 1)
-  ifelse(time_fraction >= 1, 0, exp(k * (1 - 1 / (1 - time_fraction^2))))
-}
-compact_sigmoid_end <- function(half_life, k) {
-  half_life / sqrt(log(2) / (k + log(2)))
-}
-# the fraction of nets still held t days after distribution: malariasimulation's
-# logistic retention curve, from which its logistic_net_retention_time() samples
-# the times nets are lost
-net_retained <- function(t) {
-  compact_sigmoid(
-    t,
-    net_retention_k,
-    compact_sigmoid_end(net_retention_half_life_days, net_retention_k)
-  )
-}
+# the fraction of nets still held t days after distribution, exp(-t / mean):
+# malariasimulation draws each net's time to loss as -retention log(u), u
+# uniform on (0, 1)
+net_retained <- function(t) exp(-t / net_retention_mean_days)
 
 # the fraction of people given nets at campaigns on days times, each to bring
 # use to its target (MINT's top-up rule). A person uses the net of the last
@@ -228,13 +205,20 @@ campaign_coverage <- campaign_coverages(
 )
 
 # --- design -------------------------------------------------------------------
+# The Sobol sequences are spacefillr 0.4.0's generate_sobol_owen_set(n, 4,
+# seed): the 4-D Sobol sequence with Owen scrambling (Burley's hash-based
+# scrambling), n x 4 in [0, 1). Its first points do not depend on how many are
+# drawn (the first 48 of 64 are the 48-point set, and the first 40 of 80 the
+# 40-point set, for every seed of the design), so the design can be extended
+# with the next points of the same sequences.
+#
 # Per stratum, n_burn_ins burn-ins placed by a scrambled 2-D Sobol sequence (the
-# first two dimensions of sobol_4d_owen()) over
+# first two dimensions of the 4-D one) over
 #   log EIR  the stratum's log_eir_range (seasonal: EIR 0.4-1000 infectious
 #            bites per person per year; perennial: 0.3-600), so that the annual
 #            mean PfPR2-10 before the switch spans the curves' prevalence
-#            levels: over each stratum's burn-ins it was 0.02-0.85% at the
-#            lowest and 77-83% at the highest (R/net_sim_emulator.R prints it)
+#            levels: over each stratum's burn-ins it was 0.3-2.2% at the
+#            lowest and 79-84% at the highest (R/net_sim_emulator.R prints it)
 #   k        the bioassay mortality of the setting's mosquitoes, uniform on [0,
 #            1], which sets the history's nets
 # Each burn-in branches into no campaign at the switch (branch 0) and n_nets
@@ -264,76 +248,6 @@ s_max <- 0.5
 q_max <- 0.8
 half_life_range <- c(0.5, 25)
 rnm_range <- c(0.20, 0.95)
-
-# The first n points of the 4-D Sobol sequence, each dimension with Owen's
-# nested uniform scrambling (each binary digit flipped by a random bit drawn
-# once for each prefix of the digits before it): n x 4. Dimension 1 is the van
-# der Corput sequence (the 1-D Sobol sequence); dimensions 2-4 have Joe and
-# Kuo's direction numbers v_c = m_c / 2^c from the primitive polynomials x + 1
-# (s = 1, a = 0, m_1 = 1, then m_c = 2 m_(c-1) XOR m_(c-1): 1, 3, 5, 15, ...),
-# x^2 + x + 1 (s = 2, a = 1, m_1 = 1, m_2 = 3, then m_c = 2 m_(c-1) XOR 4
-# m_(c-2) XOR m_(c-2): 1, 3, 3, 9, ...) and x^3 + x + 1 (s = 3, a = 1, m_1 = 1,
-# m_2 = 3, m_3 = 1, then m_c = 4 m_(c-2) XOR 8 m_(c-3) XOR m_(c-3): 1, 3, 1, 5,
-# 31, ...), so binary digit j of point i is the XOR over the bits c >= j of i of
-# bit c - j of m_c
-sobol_4d_owen <- function(n, seed, bits = 30) {
-  set.seed(seed)
-  # the binary digits of each point's index i = 0..n-1, least significant first
-  # (n x bits)
-  index_bits <- t(sapply(seq_len(n) - 1, function(i) {
-    as.integer(intToBits(i))[seq_len(bits)]
-  }))
-  # a dimension's generator matrix from its direction numbers m: entry (j, c) is
-  # bit c - j of m_c (0 where c < j)
-  generator <- function(m) {
-    outer(seq_len(bits), seq_len(bits), function(j, c) {
-      ifelse(c >= j, bitwAnd(bitwShiftR(m[c], pmax(c - j, 0)), 1), 0)
-    })
-  }
-  # the direction numbers m_c of dimensions 2-4, by the recurrences above
-  m2 <- numeric(bits)
-  m2[1] <- 1
-  for (c in seq_len(bits)[-1]) {
-    m2[c] <- bitwXor(2 * m2[c - 1], m2[c - 1])
-  }
-  m3 <- numeric(bits)
-  m3[1:2] <- c(1, 3)
-  for (c in 3:bits) {
-    m3[c] <- bitwXor(bitwXor(2 * m3[c - 1], 4 * m3[c - 2]), m3[c - 2])
-  }
-  m4 <- numeric(bits)
-  m4[1:3] <- c(1, 3, 1)
-  for (c in 4:bits) {
-    m4[c] <- bitwXor(bitwXor(4 * m4[c - 2], 8 * m4[c - 3]), m4[c - 3])
-  }
-  # each dimension's binary digits of every point (n x bits): the van der Corput
-  # digits are the index's own bits
-  digits <- list(
-    index_bits,
-    (index_bits %*% t(generator(m2))) %% 2,
-    (index_bits %*% t(generator(m3))) %% 2,
-    (index_bits %*% t(generator(m4))) %% 2
-  )
-  # Owen scrambling of one dimension: digit j of a point is flipped by a random
-  # bit drawn once for each distinct prefix (its digits 1..j-1), kept in
-  # `flips`; the scrambled digits are summed into a number in [0, 1)
-  sapply(digits, function(dim_digits) {
-    flips <- new.env()
-    out <- numeric(n)
-    for (i in seq_len(n)) {
-      value <- 0
-      for (j in seq_len(bits)) {
-        key <- paste0("p", paste(dim_digits[i, seq_len(j - 1)], collapse = ""))
-        if (is.null(flips[[key]])) {
-          flips[[key]] <- sample(0:1, 1)
-        }
-        value <- value + bitwXor(dim_digits[i, j], flips[[key]]) / 2^j
-      }
-      out[i] <- value
-    }
-    out
-  })
-}
 
 # --- outputs ------------------------------------------------------------------
 # cases: mean clinical cases per person per year, all ages, over days switch_day
@@ -370,8 +284,8 @@ k_grid <- seq(0, 1, by = 0.01)
 # the net history, and, if switch is given, the switch's campaign at switch_day
 # of that net; each net a list of dn0, rn0, gamman (days, the mean lifetime of
 # its insecticidal effect) and rnm (the repelling of a net with no insecticide
-# left); campaign coverages and the logistic retention above. Without a history
-# (history NULL), no nets
+# left); campaign coverages and the exponential retention above. Without a
+# history (history NULL), no nets
 malsim_parameters <- function(stratum, log_eir, history = NULL, switch = NULL) {
   # the stratum's population, outputs and seasonality
   bionomics <- stratum_species(stratum)
@@ -449,8 +363,7 @@ malsim_parameters <- function(stratum, log_eir, history = NULL, switch = NULL) {
       rn = net_matrix("rn0"),
       rnm = net_matrix("rnm"),
       gamman = sapply(campaigns, `[[`, "gamman"),
-      logistic_half_life = net_retention_half_life_days,
-      logistic_k = net_retention_k
+      retention = net_retention_mean_days
     )
     parameters <- set_bednets_any_rnm(nets)
   }
