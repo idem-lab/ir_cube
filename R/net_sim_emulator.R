@@ -201,33 +201,14 @@ if (stage == "fit") {
   cat(format(Sys.time(), "%H:%M"), "emulator fitted\n")
   # the no-intervention EIR at no-net PfPR2-10 5%, 10% and 60%, against the
   # burn-ins' range (the curves stage stops if a prevalence level lies outside
-  # it)
+  # it): the inverse of each stratum's prevalence smooth over the no-net runs'
+  # range of log EIR (NA outside it)
   eir_at <- function(stratum_id, prevalence) {
-    stratum_emulator <- emulator[[stratum_id]]
-    # the no-net runs' range
-    log_eir_grid <- seq(
-      min(no_nets$log_eir),
-      max(no_nets$log_eir),
-      length.out = 2001
-    )
-    logit_prevalence <- as.vector(predict(
-      stratum_emulator$prevalence,
-      tibble(log_eir = log_eir_grid)
+    exp(inverse_prevalence(
+      emulator[[stratum_id]]$prevalence,
+      range(no_nets$log_eir),
+      prevalence
     ))
-    if (
-      qlogis(prevalence) < min(logit_prevalence) ||
-        qlogis(prevalence) > max(logit_prevalence)
-    ) {
-      return(NA_real_)
-    }
-    exp(
-      approx(
-        logit_prevalence,
-        log_eir_grid,
-        xout = qlogis(prevalence),
-        ties = mean
-      )$y
-    )
   }
   cat(
     "No-intervention EIR (infectious bites per person per year) at no-net PfPR2-10 of 5%, 10% and 60%, and the",
@@ -318,7 +299,7 @@ if (stage == "fit") {
     file.path(epi_dir("outputs"), "emulator_validation.csv")
   )
   cat(
-    "\nHeld-out error (5-fold CV by burn-in). y: log(cases with the campaign / without), no units; a: share of cases",
+    "\nHeld-out error (5-fold CV by burn-in). y: log(cases with the campaign / without), no units; a: fraction of cases",
     "averted, 1 - exp(y), no units; prevalence: logit PfPR2-10 without nets:\n"
   )
   print(as.data.frame(validation), digits = 3, row.names = FALSE)
@@ -397,7 +378,7 @@ if (stage == "fit") {
     colour_scale +
     guides(colour = "none") +
     labs(
-      x = "Simulated share of cases averted",
+      x = "Simulated fraction of cases averted",
       y = "Emulated (held out)",
       title = "Cases averted"
     ) +

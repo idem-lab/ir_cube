@@ -36,12 +36,13 @@ survey nets.
 ## 2. Model (`R/hut_model.R`, `R/fit_hut_model.R`)
 
 The model is in greta: `R/hut_model.R` (`hut_model(d)`), with its greta extensions (the beta-binomial with an
-intra-class correlation, the negative binomial on the log scale and the B-spline basis as greta operations) and its
-sampler. Its one choice is the k form (`k_form`: spline, linear, Churcher et al. fixed or refitted, Nash et al.
+intra-class correlation, in `R/functions.R` and shared with the IR cube model, the negative binomial on the log scale
+and the B-spline basis as greta operations) and its sampler. Its one choice is the k form (`k_form`: spline, linear, Churcher et al. fixed or refitted, Nash et al.
 logistic), for the k-form comparison; feeding and entry drop out of fits whose data have no such counts. The sampler
 is greta's `hmc()` (4 chains, 1000 warm-up iterations, 30-60 leapfrog steps, a few variables started near the
 posterior). The scripts start greta through `R/greta_setup.R` (`start_greta()`), which needs greta at or after
-`43f9c52` (0.6.0.9000) and its python environment (`doc/cv_run_plan.md`, section 1).
+`43f9c52` (0.6.0.9000) and its python environment (`doc/cv_run_plan.md`, section 1). `Rscript
+R/check_greta_distributions.R` checks the two custom distributions against R's densities.
 
 - `Rscript R/fit_hut_model.R fit <fit>` (2000 draws per chain) -> `temporary/hut_model/fits/<fit>.rds`.
 - Stepping-stone marginal likelihood: `Rscript R/fit_hut_model.R rung <fit> <k>` for each of the 20 power
@@ -59,7 +60,7 @@ random numbers depend on it):
 1. `R/check_hut_model.R loo`: leave-one-out PITs of every count, by PSIS where Pareto k <= 0.7 and by integrated
    leave-one-out elsewhere.
 2. `R/check_hut_model.R panel`: new-trial posterior predictive checks: 51 primary tests with a familywise min-p
-   threshold and 355 exploratory tests, with thresholds calibrated on 500 simulated datasets. Figures:
+   threshold, calibrated on 500 simulated datasets, and 355 exploratory tests, flagged at p < 0.05. Figures:
    `R/fig_hut_check_panel.R` (grids of the primary and of the exploratory tests).
 3. `R/fig_hut_prior_post.R` (prior against posterior; the priors simulated from the model with greta's `calculate()`),
    `R/fig_hut_fit.R` (fit, population deviation, resistance and age figures), `R/net_sim_setup.R nets east` (the
@@ -77,9 +78,9 @@ and the count statistics, count simulations and PIT summaries the checks share.
 `R/net_sim_functions.R` holds every simulation setting, with its source, the malariasimulation runs
 (`malsim_parameters()`) and the effectiveness curves from the emulator.
 
-- Set-up (`R/net_sim_setup.R`): `retention` fits the net retention the simulations use; `nets <east | west>` makes
-  the nets of each region from the hut model; `design` writes the design, taking the history's nets from both
-  regions' nets.
+- Set-up (`R/net_sim_setup.R`): `retention` checks the net retention the simulations use against the PMI durability
+  cohorts; `nets <east | west>` makes the nets of each region from the hut model; `design` writes the design, taking
+  the history's nets from both regions' nets.
 - The simulations (`R/net_sim_runs.R`): `burn_in <burn_in>` runs one burn-in and its branches; they were run on eight
   RunPod pods (`run_pod_job.sh`'s `sims` jobs, which set `SIM_STATE_DIR` for the burn-in states; `irpod sim-sync`
   uploads the design and `irpod sim-fetch` copies the results to `temporary/hut_model/sim`; `docker/README.md`).

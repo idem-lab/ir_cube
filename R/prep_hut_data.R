@@ -7,11 +7,10 @@
 #   Rscript R/prep_hut_data.R model_data        the model data of the final fit
 #                                               and the k-form fits
 #   Rscript R/prep_hut_data.R product_weights
-#       the survey weights of the products within net types (a tracked input of
-#       the others: data/raw/hut_trials/survey_product_weights.csv)
+#       the survey weights of the products within net types (an input of the
+#       others, not in git: data/raw/hut_trials/survey_product_weights.csv)
 # Inputs in data/raw/hut_trials/ (EX the extraction tables, DE the decisions);
-# built tables in TAB, temporary/hut_model/model_data/tables/ (TAB holds
-# licensed records: it stays out of git).
+# built tables in TAB, temporary/hut_model/model_data/tables/ (not in git).
 source("R/hut_model_functions.R")
 suppressMessages(library(tidyverse))
 stage <- commandArgs(TRUE)[1]

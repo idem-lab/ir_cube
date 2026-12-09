@@ -87,11 +87,23 @@ mint_seasonality <- list(
 # biting_inbed_indoors), so phi_bednets moves with it: each species keeps its
 # default ratio phi_bednets / phi_indoors (0.94, 0.93, 0.90)
 species_proportions <- c(gamb = 0.5, arab = 0.25, fun = 0.25)
-species_defaults <- data.frame(
-  species = c("gamb", "arab", "fun"),
-  Q0 = c(0.92, 0.71, 0.94),
-  phi_indoors = c(0.9, 0.86, 0.87),
-  phi_bednets = c(0.85, 0.8, 0.78)
+species_defaults <- do.call(
+  rbind,
+  lapply(
+    list(
+      malariasimulation::gamb_params,
+      malariasimulation::arab_params,
+      malariasimulation::fun_params
+    ),
+    function(species_params) {
+      as.data.frame(species_params[c(
+        "species",
+        "Q0",
+        "phi_indoors",
+        "phi_bednets"
+      )])
+    }
+  )
 )
 
 # the common logit shift that takes the weighted mean of p to target
@@ -154,10 +166,10 @@ treatment <- c(AL = 0.242248865, SP_AQ = 0.17369117)
 # (below).
 #   retention  the fraction of nets still held, malariasimulation's logistic
 #              retention (Bhatt et al. 2015's compact sigmoid) with half-life
-#              2.5 years and k 20, for every net: the all-cause median of the
-#              PMI durability-monitoring campaign cohorts (R/net_sim_setup.R
-#              retention), whose pooled fit is steeper still; k 20 fits the
-#              cohorts' fractions held at 1-3 years within 0.01
+#              2.5 years and k 20, for every net: about the all-cause median
+#              of the PMI durability-monitoring campaign cohorts, whose
+#              fractions of nets held at about 1, 2 and 3 years
+#              R/net_sim_setup.R retention compares with this curve
 history_use <- 0.4
 net_use <- 0.7
 net_retention_half_life_days <- 2.5 * year
@@ -175,7 +187,8 @@ compact_sigmoid_end <- function(half_life, k) {
   half_life / sqrt(log(2) / (k + log(2)))
 }
 # the fraction of nets still held t days after distribution: malariasimulation's
-# logistic_net_retention_time()
+# logistic retention curve, from which its logistic_net_retention_time() samples
+# the times nets are lost
 net_retained <- function(t) {
   compact_sigmoid(
     t,
@@ -357,8 +370,9 @@ k_grid <- seq(0, 1, by = 0.01)
 # the net history, and, if switch is given, the switch's campaign at switch_day
 # of that net; each net a list of dn0, rn0, gamman (days, the mean lifetime of
 # its insecticidal effect) and rnm (the repelling of a net with no insecticide
-# left); campaign coverages and the logistic retention above
-malsim_parameters <- function(stratum, log_eir, history, switch = NULL) {
+# left); campaign coverages and the logistic retention above. Without a history
+# (history NULL), no nets
+malsim_parameters <- function(stratum, log_eir, history = NULL, switch = NULL) {
   # the stratum's population, outputs and seasonality
   bionomics <- stratum_species(stratum)
   fourier <- mint_seasonality[[strata$seasonality[strata$stratum == stratum]]]
@@ -412,32 +426,34 @@ malsim_parameters <- function(stratum, log_eir, history, switch = NULL) {
     timesteps = 1,
     coverages = treatment[["SP_AQ"]]
   )
-  # the net campaigns: the history's, then the switch's if given; each net
-  # parameter as a matrix of campaigns x species (the same for every species)
-  campaigns <- c(
-    rep(list(history), length(history_campaign_days)),
-    if (!is.null(switch)) list(switch)
-  )
-  n_species <- length(species)
-  net_matrix <- function(name) {
-    matrix(
-      rep(sapply(campaigns, `[[`, name), n_species),
-      nrow = length(campaigns),
-      ncol = n_species
+  if (!is.null(history)) {
+    # the net campaigns: the history's, then the switch's if given; each net
+    # parameter as a matrix of campaigns x species (the same for every species)
+    campaigns <- c(
+      rep(list(history), length(history_campaign_days)),
+      if (!is.null(switch)) list(switch)
     )
+    n_species <- length(species)
+    net_matrix <- function(name) {
+      matrix(
+        rep(sapply(campaigns, `[[`, name), n_species),
+        nrow = length(campaigns),
+        ncol = n_species
+      )
+    }
+    nets <- list(
+      parameters = parameters,
+      timesteps = campaign_days[seq_along(campaigns)],
+      coverages = campaign_coverage[seq_along(campaigns)],
+      dn0 = net_matrix("dn0"),
+      rn = net_matrix("rn0"),
+      rnm = net_matrix("rnm"),
+      gamman = sapply(campaigns, `[[`, "gamman"),
+      logistic_half_life = net_retention_half_life_days,
+      logistic_k = net_retention_k
+    )
+    parameters <- set_bednets_any_rnm(nets)
   }
-  nets <- list(
-    parameters = parameters,
-    timesteps = campaign_days[seq_along(campaigns)],
-    coverages = campaign_coverage[seq_along(campaigns)],
-    dn0 = net_matrix("dn0"),
-    rn = net_matrix("rn0"),
-    rnm = net_matrix("rnm"),
-    gamman = sapply(campaigns, `[[`, "gamman"),
-    logistic_half_life = net_retention_half_life_days,
-    logistic_k = net_retention_k
-  )
-  parameters <- set_bednets_any_rnm(nets)
   # start from the equilibrium without nets at the burn-in's EIR
   malariasimulation::set_equilibrium(parameters, init_EIR = exp(log_eir))
 }
@@ -570,24 +586,16 @@ clamp_to_design <- function(long, emulator) {
   design_ranges <- emulator[[1]]
   mutate(
     long,
-    s_n0 = pmin(pmax(s_n0, design_ranges$s_range[1]), design_ranges$s_range[2]),
-    q_kill = pmin(
-      pmax(q_kill, design_ranges$q_range[1]),
-      design_ranges$q_range[2]
-    ),
-    log_g = pmin(
-      pmax(log_g, design_ranges$log_g_range[1]),
-      design_ranges$log_g_range[2]
-    ),
-    rnm = pmin(
-      pmax(rnm, design_ranges$rnm_range[1]),
-      design_ranges$rnm_range[2]
-    )
+    s_n0 = clamp(s_n0, design_ranges$s_range),
+    q_kill = clamp(q_kill, design_ranges$q_range),
+    log_g = clamp(log_g, design_ranges$log_g_range),
+    rnm = clamp(rnm, design_ranges$rnm_range)
   )
 }
 
 # the fractions of each net type's draw values outside the design, by input
-# (clamped by clamp_to_design())
+# (clamped by clamp_to_design()). s and q count only the draws above their
+# ranges: those ranges start at 0, and no probability is below 0
 clamped_shares <- function(long, emulator) {
   design_ranges <- emulator[[1]]
   long %>%

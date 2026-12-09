@@ -4,8 +4,8 @@
 #   run_pod_job.sh <name> fold <experiment> <fold> [flags]
 #   run_pod_job.sh <name> full [flags]
 #   run_pod_job.sh <name> --in <job> -- <command ...>
-#   run_pod_job.sh <name> hut_fits <fit> ... [--ml] [--workers N]
-#   run_pod_job.sh <name> sims --pod P --pods N [--workers N]
+#   run_pod_job.sh <name> hut_fits <fit> ... [--ml] [--workers W]
+#   run_pod_job.sh <name> sims --pod P --pods N [--workers W]
 #
 # flags: --threads N (default the pod's vCPUs), --chains N, --warmup N,
 # --samples N (defaults: dynamical_mcmc_settings()). Other model options are
@@ -31,7 +31,7 @@
 #             tasks in failures.txt
 #   sims      the simulation burn-ins (R/net_sim_runs.R burn_in <burn_in>) of
 #             pod P of N: those whose position in the design is P modulo N,
-#             N at a time (default one per vCPU), in two passes (the second
+#             W at a time (default one per vCPU), in two passes (the second
 #             retries failures; finished branches are skipped); it fails if
 #             any of them is missing a run. The job's temporary/hut_model/sim
 #             is a link to the volume's net_sim/sim/, shared by the pods: the

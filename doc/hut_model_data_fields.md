@@ -11,10 +11,10 @@ field but those of feeding and entering, which only the final fit has. The data 
 - `T` number of trials
 - `S` number of sites
 - `site_t[T]` site of each trial
-- `era_t[T]` 1: trial before 2015 (early-era shift of exposure and 24 h share)
+- `era_t[T]` 1: trial before 2015 (early-era shift of exposure and 24 h fraction)
 - `fun_t[T]` 1: An. funestus group dominant in the trial (resistance scaling); written for every fit, unused by
-  the Churcher forms
-- `east_s[S]` 1: East African site (East PBO share, resistance scaling)
+  the Churcher and Nash forms
+- `east_s[S]` 1: East African site (East PBO fraction, resistance scaling)
 - `P` number of populations (trials sharing a bioassay test)
 - `year_p[P]` (year - 2015) / 10 of each population
 - `site_p[P]` site of each population
@@ -71,7 +71,7 @@ field but those of feeding and entering, which only the final fit has. The data 
 - `y_f[NF]` blood-fed (alive + dead)
 - `NH` number of hut designs for feeding (2: West African; East African with Ifakara)
 - `hut_f[NF]` hut design of each feeding observation
-- `ND` number of arms with entry counts and hut-nights
+- `ND` number of arms with entry counts and hut-nights, in experiment blocks of at least two such arms
 - `a_d[ND]`, `blk_d[ND]` arm and block of each
 - `y_d[ND]` mosquitoes collected (entered)
 - `off_d[ND]` log hut-nights

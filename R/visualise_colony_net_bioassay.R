@@ -55,9 +55,9 @@ ig2 <- "data/raw/durability" %>%
 rho <- variable(0, 1)
 prob <- variable(0, 1, dim = max(ig2$phase_id))
 
-distribution(ig2$died) <- betabinomial_p_rho(N = ig2$mosquito_number,
-                                                p = prob[ig2$phase_id],
-                                                rho = rho)
+distribution(ig2$died) <- beta_binomial_icc(size = ig2$mosquito_number,
+                                            p = prob[ig2$phase_id],
+                                            rho = rho)
 m <- model(rho)  
 rho_draws <- mcmc(m)
 o <- greta::opt(m, adjust = FALSE)

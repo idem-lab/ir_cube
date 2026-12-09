@@ -1,7 +1,7 @@
 # Posterior predictive checks of the final hut model (#75), one stage per call,
 # from the repository root:
 #   Rscript R/check_hut_model.R loo     leave-one-out PITs of every count
-#   Rscript R/check_hut_model.R panel   the check panel (after loo; about 30
+#   Rscript R/check_hut_model.R panel   the check panel (after loo; about 4
 #                                       minutes)
 # Both simulate from the final model in R (model_sim(), R/hut_model_functions.R)
 # on CORES cores (default 4); the random numbers depend on CORES (one stream per
@@ -19,6 +19,13 @@ RNGkind("L'Ecuyer-CMRG") # reproducible streams in the parallel workers
 sim <- model_sim()
 sd <- sim$sd
 A <- sd$A
+# the randomised PIT of each value of y against its row of replicates (rows of
+# the matrix `replicates`): the fraction of replicates below it, plus U times
+# the fraction tied with it, U uniform
+pit_of <- function(y, replicates) {
+  (rowSums(replicates < y) + runif(length(y)) * rowSums(replicates == y)) /
+    ncol(replicates)
+}
 
 # ---- leave-one-out PITs ------------------------------------------------------
 # Leave-one-out PITs of the counts for the error-model checks: by
@@ -118,7 +125,7 @@ if (stage == "loo") {
   # PSIS weights of the draws (draws x units) for leaving each unit out, and the
   # randomised PIT of each observed statistic against the weighted replicates
   psis_fit <- suppressWarnings(psis(-pointwise_ll, r_eff = NA))
-  psis_weights <- exp(weights(psis_fit, log = TRUE, normalize = TRUE))
+  psis_weights <- weights(psis_fit, log = FALSE)
   pit <- vapply(
     seq_len(nrow(loo_units)),
     function(i) {
@@ -480,7 +487,7 @@ if (stage == "loo") {
           site_terms$tot -
           if (mode_idx == 1) ll_left_out else 0
         log_w[!is.finite(log_w)] <- -Inf
-        weight <- exp(log_w - max(log_w))
+        weight <- log_mean_exp(log_w)$relative
         weight <- weight / sum(weight)
         resampled <- sample.int(M, RR, replace = TRUE, prob = weight)
         sims <- simulate_counts(resampled)
@@ -687,9 +694,6 @@ if (stage == "loo") {
   # the randomised PIT of each unit scored against its S x RR replicates, in
   # each mode (loo: the count left out; full: the check), and the effective
   # sample sizes of the weights
-  pit_of <- function(y, replicates) {
-    (sum(replicates < y) + runif(1) * sum(replicates == y)) / length(replicates)
-  }
   pit_results <- map_dfr(1:2, function(mode_idx) {
     stats <- do.call(
       cbind,
@@ -703,7 +707,7 @@ if (stage == "loo") {
           seq_len(nrow(loo_units)),
           function(i) {
             if (loo_units$need[i]) {
-              pit_of(observed_stats[i], stats[i, ])
+              pit_of(observed_stats[i], stats[i, , drop = FALSE])
             } else {
               NA_real_
             }
@@ -802,9 +806,9 @@ if (stage == "loo") {
 # and any dependence left, but not the parameter uncertainty, which every
 # statistic of a dataset shares (against the posterior predictive, PITs of a
 # dataset simulated from one draw all lean the same way).
-# Per test, the calibrated 0.05 threshold is the 5% quantile of its null
-# p-values; the familywise (min-p) threshold is the 5% quantile of the smallest
-# null p-value over the primary tests (below), the others being exploratory.
+# Each test is flagged at p < 0.05; the familywise (min-p) threshold is the 5%
+# quantile of the smallest null p-value over the primary tests (below), the
+# others being exploratory.
 # Reads temporary/hut_model/results/psis_pit.csv and loo_integrated.csv; writes
 # temporary/hut_model/results/check_panel.csv (and a copy in STATS).
 if (stage == "panel") {
@@ -1242,7 +1246,7 @@ if (stage == "panel") {
     ) %>%
     filter(n >= 3)
   # primary tests, one set per model component, which carry the familywise
-  # threshold; the rest are exploratory (calibrated 0.05 only):
+  # threshold; the rest are exploratory (p < 0.05 only):
   #   error model: counts given fitted effects, each outcome (mortality, 24 h
   #     fraction, feeding, entering) by net type
   #   baseline: untreated arms, each outcome (mortality, feeding, entering), all
@@ -1276,16 +1280,11 @@ if (stage == "panel") {
 
   # ---- PITs, null distribution and thresholds --------------------------------
   # a test's statistics (rows of `values`, columns datasets) averaged within
-  # site, and the randomised PIT of each value of y against its row of
-  # replicates
+  # site
   site_means <- function(values, test) {
     rows <- tests$idx[[test]]
     sites <- tests$site[[test]]
     rowsum(values[rows, , drop = FALSE], sites) / as.vector(table(sites))
-  }
-  pit_of <- function(y, replicates) {
-    (rowSums(replicates < y) + runif(length(y)) * rowSums(replicates == y)) /
-      ncol(replicates)
   }
   set.seed(7)
   # leave-one-out PITs of the error-model units: PSIS where Pareto k <= 0.7,
@@ -1384,9 +1383,7 @@ if (stage == "panel") {
     round(as.numeric(difftime(Sys.time(), start_time, units = "mins")), 1),
     "min\n"
   )
-  # the calibrated 0.05 threshold of each test and the familywise threshold;
-  # each test fails or passes
-  tests$thr05 <- apply(null_p, 1, quantile, 0.05)
+  # the familywise threshold; each test fails or passes
   familywise_threshold <- unname(quantile(
     apply(null_p[tests$primary, , drop = FALSE], 2, min),
     0.05
@@ -1396,10 +1393,10 @@ if (stage == "panel") {
       fail = factor(
         case_when(
           primary & p < familywise_threshold ~ "Fails (adjusted)",
-          p < thr05 ~ "Fails (0.05, calibrated)",
+          p < 0.05 ~ "Fails (0.05)",
           TRUE ~ "Passes"
         ),
-        c("Passes", "Fails (0.05, calibrated)", "Fails (adjusted)")
+        c("Passes", "Fails (0.05)", "Fails (adjusted)")
       ),
       mean_z = vapply(pit, \(u) mean(pit_z(u)), numeric(1))
     )
@@ -1430,7 +1427,6 @@ if (stage == "panel") {
         level,
         sites = n,
         p = signif(p, 2),
-        thr05 = signif(thr05, 2),
         fail
       ) %>%
       as.data.frame()
@@ -1444,12 +1440,11 @@ if (stage == "panel") {
         sites = n,
         units = n_units,
         p = signif(p, 2),
-        thr05 = signif(thr05, 2),
         fail
       ) %>%
       as.data.frame()
   )
-  cat("\nfailing groups (calibrated 0.05 or adjusted):\n")
+  cat("\nfailing groups (p < 0.05 or adjusted):\n")
   print(
     tests %>%
       filter(fail != "Passes", var != "All") %>%
@@ -1463,7 +1458,6 @@ if (stage == "panel") {
         units = n_units,
         mean_z = round(mean_z, 2),
         p = signif(p, 2),
-        thr05 = signif(thr05, 2),
         fail
       ) %>%
       as.data.frame()

@@ -13,7 +13,7 @@
 #
 # The beta-binomial functions here are thin wrappers around extraDistr, which
 # the rest of the validation code already uses. What they add is the p / rho
-# parameterisation used by betabinomial_p_rho() in R/functions.R, rather than
+# parameterisation used by beta_binomial_icc() in R/functions.R, rather than
 # the shape parameters extraDistr takes; see R/check_validation_functions.R for
 # checks that the reparameterisation is right.
 

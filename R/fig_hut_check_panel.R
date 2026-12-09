@@ -101,9 +101,8 @@ theme_grid <- theme_minimal(base_size = 10) +
 # in the order the layers meet them)
 in_order <- function(wanted) function(present) intersect(wanted, present)
 
-# cell colour red if p < the familywise threshold, orange if p < the test's
-# calibrated 0.05 threshold, otherwise blue deepening as p falls from 1 towards
-# 0.05
+# cell colour red if p < the familywise threshold, orange if p < 0.05,
+# otherwise blue deepening as p falls from 1 towards 0.05
 test_cells <- tests %>%
   mutate(
     family = factor(family, family_order),
@@ -115,7 +114,7 @@ test_cells <- tests %>%
     ),
     cls = case_when(
       primary & p < thr_adj ~ "adj",
-      p < thr05 ~ "c05",
+      p < 0.05 ~ "c05",
       TRUE ~ "pass"
     ),
     shade = pmin(-log10(pmax(p, 0.05)) / -log10(0.05), 1)
@@ -211,8 +210,8 @@ save_grid(fig_primary, "check_panel_primary.png")
 
 # exploratory tests: one grid per family, rows the grouping variable and level,
 # columns the outcomes the family has (feeding success as "Success"). Cells
-# failing the calibrated 0.05: orange at that threshold deepening to red at the
-# familywise threshold of the primary tests (log scale), shown for scale only
+# with p < 0.05: orange at 0.05 deepening to red at the familywise threshold of
+# the primary tests (log scale), shown for scale only
 cell <- 0.75 # the side of a cell (cm)
 exploratory_cells <- test_cells %>%
   filter(!primary) %>%
@@ -230,10 +229,7 @@ fail_heat <- colorRampPalette(c("#E8952F", "#C03A2B"))(101)
 exploratory_cells <- exploratory_cells %>%
   mutate(
     row = factor(row, rev(row_order)),
-    heat = pmin(
-      pmax((log(p) - log(thr05)) / (log(thr_adj) - log(thr05)), 0),
-      1
-    ),
+    heat = clamp((log(p) - log(0.05)) / (log(thr_adj) - log(0.05)), c(0, 1)),
     fillc = case_when(
       cls != "pass" ~ fail_heat[round(100 * heat) + 1],
       TRUE ~ pass_blues[round(100 * shade) + 1]

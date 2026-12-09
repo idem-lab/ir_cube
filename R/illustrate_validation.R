@@ -13,9 +13,9 @@ load(file = "temporary/fitted_model.RData")
 mask <- rast("data/clean/raster_mask.tif")
 
 # get posterior predictive simulations of observations
-died_sim <- betabinomial_p_rho(N = df$mosquito_number,
-                               p = population_mortality_vec,
-                               rho = rho_types[df$type_id])
+died_sim <- beta_binomial_icc(size = df$mosquito_number,
+                              p = population_mortality_vec,
+                              rho = rho_types[df$type_id])
 mortality_sim <- died_sim / df$mosquito_number
 
 # summarise fit to data

@@ -207,8 +207,8 @@ a0 <- beta_mean * beta_conc
 b0 <- (1 - beta_mean) * beta_conc
 probs <- beta(a0[type_of_group], b0[type_of_group], dim = n_groups)
 
-distribution(replicated_all$died) <- betabinomial_p_rho(
-  N = replicated_all$mosquito_number,
+distribution(replicated_all$died) <- beta_binomial_icc(
+  size = replicated_all$mosquito_number,
   p = probs[group_id],
   rho = rho_type[type_id])
 

@@ -227,7 +227,7 @@ mortality <- function(hazard_draws, x, which) {
 alpha_top <- 0.7
 ribbon_fills_top <- sapply(net_cols, function(net_col) {
   t <- 0.75 + 0.25 * col2rgb(net_col)[, 1] / 255
-  rgb(t(pmin(pmax((t - (1 - alpha_top)) / alpha_top, 0), 1)))
+  rgb(t(clamp((t - (1 - alpha_top)) / alpha_top, c(0, 1))))
 })
 theme_fig <- theme_classic(base_size = 9) +
   theme(

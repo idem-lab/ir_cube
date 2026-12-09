@@ -23,80 +23,24 @@
 # None of these changes the model.
 
 # ---- greta extensions --------------------------------------------------------
-# greta extensions for the hut model (below): two count distributions that greta
-# does not have in the form the model needs, and the cubic B-spline basis as a
-# greta operation. Both distributions take `weight`, a fixed power on the
-# likelihood (the log density times weight) for the stepping stones; weight = 1
-# leaves the log density as it is. Built on greta::.internals (greta 0.6).
-
-# probabilities are clamped to [p_floor, 1 - p_floor], so that the shapes stay
-# positive
-p_floor <- 1e-12
-
-# a distribution's log density times `weight`, with its sampler unchanged
-weighted <- function(distribution, weight) {
-  list(
-    log_prob = function(x) weight * distribution$log_prob(x),
-    sample = distribution$sample
-  )
-}
-
-# x of `size`, beta-binomial with mean p and intra-class correlation rho:
-# greta's beta-binomial with shapes a = p (1 / rho - 1), b = (1 - p) (1 / rho -
-# 1)
-beta_binomial_icc <- function(size, p, rho, weight = 1, dim = NULL) {
-  greta::.internals$nodes$constructors$distrib(
-    "beta_binomial_icc",
-    size,
-    p,
-    rho,
-    weight,
-    dim
-  )
-}
-
-beta_binomial_icc_distribution <- R6::R6Class(
-  "beta_binomial_icc_distribution",
-  inherit = greta::.internals$nodes$node_classes$distribution_node,
-  public = list(
-    weight = 1,
-    initialize = function(size, p, rho, weight, dim) {
-      stopifnot(is.numeric(weight), length(weight) == 1, weight >= 0)
-      as_greta_array <- greta::.internals$greta_arrays$as.greta_array
-      size <- as_greta_array(size)
-      p <- as_greta_array(p)
-      rho <- as_greta_array(rho)
-      dim <- greta::.internals$checks$check_dims(size, p, rho, target_dim = dim)
-      super$initialize("beta_binomial_icc", dim, discrete = TRUE)
-      self$add_parameter(size, "size")
-      self$add_parameter(p, "p")
-      self$add_parameter(rho, "rho")
-      self$weight <- weight
-    },
-    tf_distrib = function(parameters, dag) {
-      tf <- tensorflow::tf
-      constant <- function(x) tf$constant(x, dtype = parameters$p$dtype)
-      p <- tf$clip_by_value(
-        parameters$p,
-        constant(p_floor),
-        constant(1 - p_floor)
-      )
-      a <- p * (1 / parameters$rho - 1)
-      b <- a * (1 - p) / p
-      beta_binomial <- greta::.internals$nodes$distribution_classes$beta_binomial_distribution$public_methods$tf_distrib(
-        list(size = parameters$size, alpha = a, beta = b),
-        dag
-      )
-      weighted(beta_binomial, self$weight)
-    }
-  )
-)
+# greta extensions for the hut model: two count distributions that greta does
+# not have in the form the model needs, and the cubic B-spline basis as a greta
+# operation. The beta-binomial with an intra-class correlation,
+# beta_binomial_icc(), shared with the IR cube model, is in R/functions.R
+# (sourced here); the negative binomial on the log scale and the basis are
+# below. Both distributions take `weight`, a fixed power on the likelihood (the
+# log density times weight, by R/functions.R's weighted()) for the stepping
+# stones; weight = 1 leaves the log density as it is. Built on
+# greta::.internals (greta 0.6).
+source("R/functions.R")
 
 # Counts x, negative binomial with log mean eta and size phi: TensorFlow
-# Probability's negative binomial with logits eta - log phi. greta's
-# negative_binomial(size, prob) takes prob = phi / (phi + exp(eta)), which
-# rounds to 1 when a large insecticide term makes eta very negative, and its log
-# density is then -Inf where the count's is finite.
+# Probability's negative binomial with logits eta - log phi. Its negative
+# binomial with total_count phi and logits l has mean phi exp(l), so logits eta
+# - log phi give mean exp(eta), and the mean stays on the log scale throughout.
+# greta's negative_binomial(size, prob) takes prob = phi / (phi + exp(eta)),
+# which rounds to 1 when a large insecticide term makes eta very negative, and
+# its log density is then -Inf where the count's is finite.
 negative_binomial_log <- function(eta, phi, weight = 1, dim = NULL) {
   greta::.internals$nodes$constructors$distrib(
     "negative_binomial_log",

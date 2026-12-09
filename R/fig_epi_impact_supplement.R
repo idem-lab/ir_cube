@@ -494,14 +494,14 @@ if (stage == "tornado") {
   }
 
   # --- the items, and their maps' classes -------------------------------------
-  # an item: its name and value (the tables' columns), its label in the figure,
-  # the regions' stratum curves (east, west), the break-even e* and each band's
-  # prevalence level
+  # an item: its name and value (the tables' columns), the regions' stratum
+  # curves (east, west), its label in the figure (by default "item: value"), the
+  # break-even e* and each band's prevalence level
   item <- function(
     item,
     value,
-    label,
     stratum_curves,
+    label = paste0(item, ": ", value),
     e_star = baseline_break_even,
     band_prevalence = prevalence_levels
   ) {
@@ -516,101 +516,65 @@ if (stage == "tornado") {
   }
   every_band <- function(prevalence) rep(prevalence, length(prevalence_levels))
   items <- list(
-    item("Baseline", "as Fig. 5", "Baseline", baseline_curves),
-    item(
-      "Biting on people",
-      "high",
-      "Biting on people: high",
-      strata_subset("biting_people", "high")
-    ),
-    item(
-      "Biting on people",
-      "low",
-      "Biting on people: low",
-      strata_subset("biting_people", "low")
-    ),
-    item(
-      "Indoor biting",
-      "high",
-      "Indoor biting: high",
-      strata_subset("biting_indoors", "high")
-    ),
-    item(
-      "Indoor biting",
-      "low",
-      "Indoor biting: low",
-      strata_subset("biting_indoors", "low")
-    ),
-    item(
-      "Seasonality",
-      "seasonal",
-      "Seasonality: seasonal",
-      strata_subset("seasonality", "seasonal")
-    ),
-    item(
-      "Seasonality",
-      "perennial",
-      "Seasonality: perennial",
-      strata_subset("seasonality", "perennial")
-    ),
+    item("Baseline", "as Fig. 5", baseline_curves, label = "Baseline"),
+    item("Biting on people", "high", strata_subset("biting_people", "high")),
+    item("Biting on people", "low", strata_subset("biting_people", "low")),
+    item("Indoor biting", "high", strata_subset("biting_indoors", "high")),
+    item("Indoor biting", "low", strata_subset("biting_indoors", "low")),
+    item("Seasonality", "seasonal", strata_subset("seasonality", "seasonal")),
+    item("Seasonality", "perennial", strata_subset("seasonality", "perennial")),
     item(
       "Prevalence",
       "every cell at PfPR 5%",
-      "Prevalence: all at PfPR 5%",
       baseline_curves,
+      label = "Prevalence: all at PfPR 5%",
       band_prevalence = every_band(0.05)
     ),
     item(
       "Prevalence",
       "every cell at PfPR 60%",
-      "Prevalence: all at PfPR 60%",
       baseline_curves,
+      label = "Prevalence: all at PfPR 60%",
       band_prevalence = every_band(0.6)
     ),
     item(
       "Delivery cost",
       "$1 per net",
-      "Delivery cost: $1",
       baseline_curves,
+      label = "Delivery cost: $1",
       e_star = net_break_even(delivery_costs[["low"]])
     ),
     item(
       "Delivery cost",
       "$3.50 per net",
-      "Delivery cost: $3.50",
       baseline_curves,
+      label = "Delivery cost: $3.50",
       e_star = net_break_even(delivery_costs[["high"]])
     ),
-    item(
-      "Dual-AI product",
-      "PermaNet Dual",
-      "Dual-AI product: PermaNet Dual",
-      product_curves
-    ),
+    item("Dual-AI product", "PermaNet Dual", product_curves),
     item(
       "Dual-AI decay",
       "Churcher et al. (2024): pyrethroid-pyrrole gamman",
-      "Dual-AI decay: Churcher et al.",
-      decay_curves
+      decay_curves,
+      label = "Dual-AI decay: Churcher et al."
     ),
     item(
       "Nets",
       "Churcher et al. (2024): dn0, rn0, gamman, rnm 0.24",
-      "Nets: Churcher et al.",
-      churcher_curves
+      churcher_curves,
+      label = "Nets: Churcher et al."
     ),
-    item("Emulator error", "added", "Emulator error: added", error_curves),
+    item("Emulator error", "added", error_curves),
     item(
       "Resistance scalings",
       "East everywhere",
-      "Resistance scalings: East everywhere",
       list(east = baseline_curves$east, west = baseline_curves$east)
     ),
     item(
       "Resistance scalings",
       "West and Central everywhere",
-      "Resistance scalings: West/Central everywhere",
-      list(east = baseline_curves$west, west = baseline_curves$west)
+      list(east = baseline_curves$west, west = baseline_curves$west),
+      label = "Resistance scalings: West/Central everywhere"
     )
   )
   # every item's class percentages: of the marginal map (tornado_table), and of

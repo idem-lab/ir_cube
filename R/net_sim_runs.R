@@ -158,18 +158,10 @@ if (stage == "no_nets") {
   no_net_years <- 6
   cores <- 4
 
-  # malsim_parameters() with its nets switched off: malariasimulation then
-  # distributes no nets, and its equilibrium does not depend on nets. The
-  # history net passed is a placeholder that set_bednets() accepts; it is never
-  # used
+  # malsim_parameters() without a net history: malariasimulation then
+  # distributes no nets, and its equilibrium does not depend on nets
   no_net_parameters <- function(stratum, log_eir) {
-    parameters <- malsim_parameters(
-      stratum,
-      log_eir,
-      history = list(dn0 = 0.3, rn0 = 0.5, gamman = 1000, rnm = 0.4)
-    )
-    parameters$bednets <- FALSE
-    parameters
+    malsim_parameters(stratum, log_eir)
   }
 
   log_eirs <- seq(

@@ -4,7 +4,7 @@
 # R/fig_ento_epi_impact.R, R/cost_effective_maps.R, R/net_sim_emulator.R curves,
 # R/net_sim_emulator.R ratio_panel, R/fig_epi_impact_supplement.R tornado and
 # R/fig_epi_impact_supplement.R sensitivity_maps; needs the tidyverse
-# (R/packages.R)
+# (R/packages.R) and clamp() (R/hut_model_functions.R)
 
 # The break-even effectiveness of a pyrethroid-only net (#75). For a fixed
 # budget, a net of price P with delivery cost D (the cost of delivering a net,
@@ -127,5 +127,5 @@ class_colours <- c(
 above_share <- function(e0, e1, e_star) {
   fraction <- (pmax(e0, e1) - e_star) / abs(e1 - e0)
   fraction[e0 == e1] <- (e0 > e_star)[e0 == e1]
-  pmin(pmax(fraction, 0), 1)
+  clamp(fraction, c(0, 1))
 }

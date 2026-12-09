@@ -71,6 +71,19 @@ wash <- function(colours, white_fraction = 0.35) {
   rgb(t(1 - (1 - white_fraction) * (1 - rgb_values)))
 }
 
+# x clamped elementwise to the interval range, c(lower, upper)
+clamp <- function(x, range) pmin(pmax(x, range[1]), range[2])
+
+# The log of the mean of exp(lw), for log weights lw, by the log-sum-exp trick:
+# exp(lw) can overflow or underflow, so the weights are taken relative to the
+# largest, w = exp(lw - max(lw)) (at most 1), and log(mean(exp(lw))) = max(lw) +
+# log(mean(w)). Returns log_mean and the relative weights w
+log_mean_exp <- function(lw) {
+  shift <- max(lw)
+  relative <- exp(lw - shift)
+  list(log_mean = shift + log(mean(relative)), relative = relative)
+}
+
 # ---- data tables -------------------------------------------------------------
 # Data tables of the hut model: arms, trials (with each trial's dominant species
 # and hut design) and bioassays of the final fit (in the order of its model
@@ -107,7 +120,7 @@ spline_knots <- function(n_basis = 12) {
 spline_basis <- function(k, n_basis = 12) {
   splines::splineDesign(
     spline_knots(n_basis),
-    pmin(pmax(k, 0), 1),
+    clamp(k, c(0, 1)),
     ord = 4,
     outer.ok = TRUE
   )
@@ -182,7 +195,9 @@ lrc_column <- function(outcome, east, funestus = 0) {
 #   log_beta_binomial(x, n, p, phi)
 #                        the beta-binomial log pmf of x of n with mean p and
 #                        concentration phi (intra-class correlation 1 / (1 +
-#                        phi)), elementwise; p clamped by clamp_prob()
+#                        phi)), elementwise (extraDistr::dbbinom() with shapes
+#                        p phi and (1 - p) phi; the result has the dimensions of
+#                        p phi); p clamped by clamp_prob()
 #   mort_ll(draws, sd)   mortality per arm, from L72 (cumulative 72 h hazard,
 #                        background included), lf (logit 24 h fraction) and
 #                        rho_h, with the Dirichlet-multinomial factorisation of
@@ -196,14 +211,15 @@ lrc_column <- function(outcome, east, funestus = 0) {
 #                        mortality of the arms in the likelihood (PBO arms only
 #                        with pbo_likelihood), feeding and entry
 # p clamped to [P_FLOOR, 1 - P_FLOOR], as the model's beta-binomial clamps it
-# (R/hut_model.R's p_floor), so that both beta shapes stay positive
+# (R/functions.R's p_floor), so that both beta shapes stay positive
 P_FLOOR <- 1e-12
-clamp_prob <- function(p) pmin(pmax(p, P_FLOOR), 1 - P_FLOOR)
+clamp_prob <- function(p) clamp(p, c(P_FLOOR, 1 - P_FLOOR))
 log_beta_binomial <- function(x, n, p, phi) {
   p <- clamp_prob(p)
   shape1 <- p * phi
-  shape2 <- (1 - p) * phi
-  lbeta(x + shape1, n - x + shape2) - lbeta(shape1, shape2) + lchoose(n, x)
+  log_pmf <- extraDistr::dbbinom(x, n, shape1, (1 - p) * phi, log = TRUE)
+  dim(log_pmf) <- dim(shape1)
+  log_pmf
 }
 # data `values` at every draw: n_draws x length(values), for draws x
 # observations matrices of n_draws rows
@@ -321,43 +337,26 @@ entry_stat <- function(y, off) log(y + 0.5) - off
 # Mortality counts of arms of n mosquitoes, one per element of f (24 h fraction
 # of the deaths) and m72 (72 h mortality): Dirichlet-multinomial over (dead by
 # 24 h, dead 24-72 h, alive at 72 h) with means (f m72, (1 - f) m72, 1 - m72)
-# and concentration phih, as gamma draws normalised to the Dirichlet
-# probabilities and the multinomial as two binomials. The gamma shapes and the
-# denominator of the 24-72 h probability are floored at TINY, so that a zero
-# mean gives zero deaths rather than NaN.
+# and concentration phih (extraDistr::rdirmnom()). Its shapes are floored at
+# TINY, since rdirmnom() gives NA for a zero shape: a zero mean then gives zero
+# deaths.
 TINY <- 1e-300
 r_mortality <- function(n, f, m72, phih) {
   probs <- cbind(f * m72, (1 - f) * m72, 1 - m72)
-  n_arms <- nrow(probs)
-  dirichlet_p <- matrix(
-    rgamma(3 * n_arms, shape = pmax(phih * probs, TINY)),
-    n_arms
-  )
-  dirichlet_p <- dirichlet_p / rowSums(dirichlet_p)
-  d24 <- rbinom(n_arms, n, dirichlet_p[, 1])
-  list(
-    d24 = d24,
-    d2472 = rbinom(
-      n_arms,
-      n - d24,
-      pmin(
-        dirichlet_p[, 2] / pmax(dirichlet_p[, 2] + dirichlet_p[, 3], TINY),
-        1
-      )
-    )
-  )
+  counts <- extraDistr::rdirmnom(nrow(probs), n, pmax(phih * probs, TINY))
+  list(d24 = counts[, 1], d2472 = counts[, 2])
 }
 # Fed counts of n mosquitoes, one per element of p: beta-binomial with mean p
-# (clamped as log_beta_binomial()) and concentration phi
+# (clamped as log_beta_binomial()) and concentration phi (extraDistr::rbbinom())
 r_fed <- function(n, p, phi) {
   p <- clamp_prob(p)
-  rbinom(length(p), n, rbeta(length(p), p * phi, (1 - p) * phi))
+  extraDistr::rbbinom(length(p), n, p * phi, (1 - p) * phi)
 }
 
 # PITs as normal scores, the PITs clamped to [5e-4, 1 - 5e-4] so that a PIT of 0
 # or 1 scores about -/+3.3, not -/+Inf; and the Kolmogorov-Smirnov p-value of
 # PITs against the uniform
-pit_z <- function(u) qnorm(pmin(pmax(u, 5e-4), 1 - 5e-4))
+pit_z <- function(u) qnorm(clamp(u, c(5e-4, 1 - 5e-4)))
 ks_p <- function(u) suppressWarnings(ks.test(u, "punif")$p.value)
 model_sim <- function(fit = FIT) {
   # the fit's draws and model data; draw_value(parameter, s) is a parameter's

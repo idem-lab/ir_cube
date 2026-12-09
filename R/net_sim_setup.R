@@ -1,7 +1,7 @@
 # The set-up of the transmission simulations behind Fig. 5 (#75), one stage per
 # call, from the repository root:
 #   Rscript R/net_sim_setup.R retention           the simulations' net
-#                                                 retention, from the PMI
+#                                                 retention against the PMI
 #                                                 durability cohorts
 #   Rscript R/net_sim_setup.R nets <east | west>  the nets of Fig. 5 from the
 #                                                 hut-trial model, for one
@@ -15,21 +15,18 @@ stage <- args[1]
 stopifnot(stage %in% c("retention", "nets", "design"))
 
 # ---- retention ---------------------------------------------------------------
-# The simulations' net retention (R/net_sim_functions.R): the fraction of
-# campaign nets still held at net age t, from the PMI durability-monitoring
-# cohorts (data/raw/durability: one row per cohort net, its status at rounds
-# 0-3, 13 countries; not in git). A net fails when it is no longer in the
-# household for any reason (given away, discarded or used otherwise, used by
-# family elsewhere, lost; households that moved or refused are censored), and
-# its failure time is interval-censored between the last round it was present
-# and the round it was found gone (months since distribution, the round's median
-# where missing). Fitted by maximum likelihood, all countries pooled: the
-# compact sigmoid of Bhatt et al. 2015 (malariasimulation's logistic retention),
-#   S(t) = exp(k - k / (1 - (t / tau)^2)) for t < tau, 0 after, median tau
-#   sqrt(log 2 / (k + log 2)).
-# The simulations take its median, rounded to 2.5 years, with k 20; printed: the
-# fit, and the fractions held at 1, 2 and 3 years under it and under the
-# simulations' curve.
+# The simulations' net retention (net_retained(), R/net_sim_functions.R)
+# against the PMI durability-monitoring cohorts (data/raw/durability: one row
+# per cohort net, its status at rounds 0-3, 13 countries; not in git). A net is
+# lost when it is no longer in the household for any reason (given away,
+# discarded or used otherwise, used by family elsewhere, lost; households that
+# moved or refused are censored). At each of rounds 1-3 (about 1, 2 and 3 years
+# after distribution), a net is held if it was seen present at that round or
+# later, and lost if its first loss after it was last seen present came at or
+# before that round; other nets are left out. Printed for each round: the
+# number of nets, their mean time since distribution (months, the round's
+# median where missing), the fraction held, all countries pooled, and the mean
+# of net_retained() at the nets' times.
 if (stage == "retention") {
   library(data.table)
   root <- "data/raw/durability"
@@ -86,122 +83,61 @@ if (stage == "retention") {
   }
   fail_codes <- c(1, 2, 3, 5)
 
-  # per net: the interval (l, r] of its loss, in years since distribution (r =
-  # Inf if it was not seen lost), and the code of the loss (0 if present when
-  # last seen and not seen lost; NA if never seen present or lost)
-  net_intervals <- function(cohort) {
-    rounds <- (0:3)[paste0("attr", 0:3) %in% names(cohort)]
-    # nets x rounds
-    status <- sapply(rounds, function(round_number) {
-      to_code(cohort[[paste0("attr", round_number)]])
-    })
-    # nets x rounds, since distribution
-    months <- sapply(rounds, function(round_number) {
-      cohort[[paste0("tdistr", round_number)]]
-    })
-    round_median <- apply(months, 2, median, na.rm = TRUE)
-    for (j in seq_along(rounds)) {
-      months[is.na(months[, j]), j] <- round_median[j]
-    }
-    one_net <- function(status, months) {
-      present <- which(status == 0)
-      last_present <- if (length(present)) max(present) else 0
-      lower <- if (last_present > 0) months[last_present] else 0
-      lost <- which(
-        seq_along(status) > last_present &
-          !is.na(status) &
-          status %in% fail_codes
-      )
-      if (length(lost)) {
-        return(c(lower, months[lost[1]], status[lost[1]]))
-      }
-      c(lower, Inf, if (last_present > 0) 0 else NA)
-    }
-    intervals <- t(sapply(seq_len(nrow(cohort)), function(i) {
-      one_net(status[i, ], months[i, ])
-    }))
-    data.frame(
-      l = intervals[, 1] / 12,
-      r = intervals[, 2] / 12,
-      code = intervals[, 3]
-    )
-  }
-
-  # the retention with log shape and log end log_params = (log k, log l), l (the
-  # time by which all nets are lost) in years (compact_sigmoid(),
-  # R/net_sim_functions.R); the negative log-likelihood of the nets' intervals;
-  # the maximum likelihood fit, the best of three starts;
-  # its median
-  retention_of <- function(t, log_params) {
-    compact_sigmoid(t, exp(log_params[1]), exp(log_params[2]))
-  }
-  negative_log_likelihood <- function(log_params, x) {
-    held_l <- retention_of(x$l, log_params)
-    held_r <- ifelse(is.finite(x$r), retention_of(x$r, log_params), 0)
-    probability <- ifelse(is.finite(x$r), held_l - held_r, held_l)
-    -sum(log(pmax(probability, 1e-300)))
-  }
-  fit_retention <- function(intervals) {
-    best <- NULL
-    for (start in list(
-      c(log(2), log(5)),
-      c(log(10), log(8)),
-      c(log(0.5), log(3))
-    )) {
-      fit <- try(
-        optim(
-          start,
-          negative_log_likelihood,
-          x = intervals,
-          method = "Nelder-Mead",
-          control = list(maxit = 2000)
-        ),
-        silent = TRUE
-      )
-      if (
-        !inherits(fit, "try-error") && (is.null(best) || fit$value < best$value)
-      ) {
-        best <- fit
-      }
-    }
-    best$par
-  }
-  median_of <- function(log_params) {
-    exp(log_params[2]) * sqrt(log(2) / (exp(log_params[1]) + log(2)))
-  }
-
-  # the nets with an interval: seen present at some round, or seen lost
-  nets <- do.call(
+  # each net of each cohort at rounds 1-3: its time since distribution (months),
+  # and whether it was held (FALSE: lost), for the nets held or lost
+  held_by_round <- do.call(
     rbind,
     lapply(names(files), function(country) {
-      intervals <- net_intervals(read_dm(file.path(root, files[[country]])))
-      intervals[!is.na(intervals$code) | intervals$l > 0, ]
+      cohort <- read_dm(file.path(root, files[[country]]))
+      rounds <- (0:3)[paste0("attr", 0:3) %in% names(cohort)]
+      # nets x rounds
+      status <- sapply(rounds, function(round_number) {
+        to_code(cohort[[paste0("attr", round_number)]])
+      })
+      months <- sapply(rounds, function(round_number) {
+        cohort[[paste0("tdistr", round_number)]]
+      })
+      # the last round (index) each net was seen present (0 if never), and its
+      # first loss after that (Inf if none)
+      last_present <- apply(status == 0, 1, function(present) {
+        if (any(present, na.rm = TRUE)) max(which(present)) else 0
+      })
+      first_loss <- sapply(seq_len(nrow(status)), function(i) {
+        lost <- which(
+          seq_along(rounds) > last_present[i] & status[i, ] %in% fail_codes
+        )
+        if (length(lost)) lost[1] else Inf
+      })
+      do.call(
+        rbind,
+        lapply(which(rounds > 0), function(j) {
+          held <- last_present >= j
+          known <- held | first_loss <= j
+          round_months <- months[known, j]
+          round_months[is.na(round_months)] <- median(months[, j], na.rm = TRUE)
+          data.frame(
+            round = rounds[j],
+            months = round_months,
+            held = held[known]
+          )
+        })
+      )
     })
   )
-  pooled_fit <- fit_retention(nets)
-  half_life_years <- net_retention_half_life_days / year
-  simulation_fit <- c(
-    log(net_retention_k),
-    log(compact_sigmoid_end(half_life_years, net_retention_k))
-  )
+  held_by_round$retained <- net_retained(held_by_round$months * year / 12)
   cat(sprintf(
-    "%d nets, %d failed; pooled fit: k %.3g, tau %.3g years, median %.3f years\n",
-    nrow(nets),
-    sum(is.finite(nets$r)),
-    exp(pooled_fit[1]),
-    exp(pooled_fit[2]),
-    median_of(pooled_fit)
+    "Nets held at rounds 1-3, against the simulations' retention (half-life %.2f years, k %g):\n",
+    net_retention_half_life_days / year,
+    net_retention_k
   ))
-  cat(
-    "Shares held at 1, 2, 3 years: fit",
-    sprintf("%.3f", retention_of(1:3, pooled_fit)),
-    sprintf(
-      "; simulations (half-life %.2f years, k %g)",
-      half_life_years,
-      net_retention_k
+  print(
+    merge(
+      aggregate(held ~ round, held_by_round, length),
+      aggregate(cbind(months, held, retained) ~ round, held_by_round, mean),
+      by = "round",
+      suffixes = c("_nets", "")
     ),
-    sprintf("%.3f", retention_of(1:3, simulation_fit)),
-    "\n"
+    digits = 3
   )
 }
 
@@ -444,8 +380,10 @@ if (stage == "nets") {
     length.out = 61
   )
   decay_grid <- exp(-outer(1 / exp(log_gamman_grid), age_days)) # grid x ages
-  # the best rnm for each row of decay_factor, exp(-t / gamman) (gamman values x
-  # ages)
+  # the best rnm for each row of decay_factor, d = exp(-t / gamman) (gamman
+  # values x ages). For a given gamman, repelling rn0 d + rnm (1 - d) is linear
+  # in rnm, so the best rnm is a weighted least-squares fit: sum_t w(t) (1 - d)
+  # (r_n0(t) - rn0 d) / sum_t w(t) (1 - d)^2
   best_rnm <- function(decay_factor, rn0, repelled) {
     numerator <- as.vector(
       ((1 - decay_factor) *
@@ -453,7 +391,7 @@ if (stage == "nets") {
         age_weights
     )
     denominator <- as.vector((1 - decay_factor)^2 %*% age_weights)
-    pmin(pmax(numerator / denominator, rnm_range[1]), rnm_range[2])
+    clamp(numerator / denominator, rnm_range)
   }
   # gamman and rnm of one net (row)
   fit_decay <- function(dn0, rn0, killed, repelled) {

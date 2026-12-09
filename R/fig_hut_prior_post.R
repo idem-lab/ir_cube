@@ -98,7 +98,7 @@ for (t in 1:4) {
   add(
     "Mortality baseline and error",
     sprintf(
-      "beta_f[%s] (24 h share)",
+      "beta_f[%s] (24 h fraction)",
       c("untreated", "pyrethroid-only", "PBO", "dual-AI")[t]
     ),
     sprintf("beta_f[%d]", t)
@@ -108,14 +108,14 @@ for (t in 1:3) {
   add(
     "Mortality baseline and error",
     sprintf(
-      "gamma_f[%s] (aged, 24 h share)",
+      "gamma_f[%s] (aged, 24 h fraction)",
       c("pyrethroid-only", "PBO", "dual-AI")[t]
     ),
     sprintf("gamma_f[%d]", t)
   )
 }
-add("Mortality baseline and error", "sigma_f (trial, 24 h share)", "sigma_f")
-add("Mortality baseline and error", "mu_f (early era, 24 h share)", "mu_f")
+add("Mortality baseline and error", "sigma_f (trial, 24 h fraction)", "sigma_f")
+add("Mortality baseline and error", "mu_f (early era, 24 h fraction)", "mu_f")
 add("Exposure and products", "sigma_x (site)", "sigma_x")
 add("Exposure and products", "sigma_epsx (trial)", "sigma_epsx")
 add("Exposure and products", "mu_x (early era)", "mu_x")
@@ -145,9 +145,9 @@ for (t in 1:3) {
 }
 add("Net types", "eta_chl (chlorfenapyr hazard)", "eta_chl")
 add("Net types", "ell_B (PBO net pyrethroid level)", "ell_B")
-add("Net types", "phi (PBO share, shared)", "phi")
-add("Net types", "delta_E (East deviation, logit PBO share)", "delta_E")
-add("Net types", "phi_E (PBO share, East)", "phi_E")
+add("Net types", "phi (PBO fraction, shared)", "phi")
+add("Net types", "delta_E (East deviation, logit PBO fraction)", "delta_E")
+add("Net types", "phi_E (PBO fraction, East)", "phi_E")
 for (j in 1:4) {
   add(
     "Resistance scaling",

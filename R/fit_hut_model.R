@@ -168,12 +168,13 @@ if (stage == "rung") {
   ll_chains <- matrix(hut_ll(likelihood_draws, d), ncol = length(draws))
   ess <- posterior::ess_bulk(ll_chains)
   log_weights <- (powers[rung + 1] - powers[rung]) * as.vector(ll_chains)
-  weights <- exp(log_weights - max(log_weights))
+  mean_weight <- log_mean_exp(log_weights)
+  weights <- mean_weight$relative
   rung_result <- data.frame(
     step = rung,
     power = powers[rung],
     next_power = powers[rung + 1],
-    log_r = max(log_weights) + log(mean(weights)),
+    log_r = mean_weight$log_mean,
     se = sqrt(var(weights) / mean(weights)^2 / ess),
     ess = ess,
     rejections = numerical_rejections(draws),

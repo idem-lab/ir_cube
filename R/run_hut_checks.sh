@@ -5,7 +5,7 @@
 # composition figures, and the k-form comparison.
 # Run from the repository root: figures in figures/hut_model, statistics and each step's log in outputs/hut_model,
 # large outputs and the tables the steps pass on in temporary/hut_model. The R jobs run in a memory-capped
-# scope; the check panel takes about 30 minutes with CORES=4.
+# scope; the check panel takes about 4 minutes with CORES=4.
 #   bash R/run_hut_checks.sh
 set -euo pipefail
 LOGS=outputs/hut_model; mkdir -p "$LOGS"
