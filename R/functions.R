@@ -98,25 +98,77 @@ sample_mode <- function(x) {
   ux[which.max(tabulate(match(x, ux)))]
 }
 
-# given a vector of sample sizes N, predicted proportions p, and overdispersion
-# parameter rho (on unit interval, where 0 means no overdispersioan and 1 means
-# maximum), returna betatbinomial-distributed variable greta array
-betabinomial_p_rho <- function(N, p, rho) {
-  
-  # model the observation (betabinomial) sd as a multiplier on the binomial sd,
-  # accounting for additional error due to nonindependent sampling of individuals
-  # from the population. This is based on the INLA parameterisation
-  
-  # solve for a and b:
-  #   p = a / (a + b)
-  #   rho = 1 / (a + b + 1)
-  a <- p * (1 / rho - 1)
-  b <- a * (1 - p) / p
+# ---- the beta-binomial in greta ----------------------------------------------
+# A greta distribution of counts x of `size` (e.g. mosquitoes tested),
+# beta-binomial with mean p and overdispersion rho, the intra-class correlation
+# (on the unit interval: 0 no overdispersion, 1 the most): greta's beta-binomial
+# with shapes a = p (1 / rho - 1) and b = (1 - p) (1 / rho - 1), which solve p =
+# a / (a + b) and rho = 1 / (a + b + 1) (the INLA parameterisation). It models
+# the observation sd as a multiplier on the binomial sd, for the extra error
+# from sampling individuals from the population non-independently. `weight` is
+# a fixed power on the likelihood (the log density times weight), for the hut
+# model's stepping stones (R/hut_model.R); weight = 1 leaves the log density as
+# it is. p is clamped to [p_floor, 1 - p_floor], so that both shapes stay
+# positive. Used by the IR cube model and the hut model; built on
+# greta::.internals (greta 0.6). R/check_greta_distributions.R checks it against
+# extraDistr::dbbinom().
+p_floor <- 1e-12
 
-  # define betabinomial according to the greta interface
-  beta_binomial(size = N, alpha = a, beta = b)
-  
+# a distribution's log density times `weight`, with its sampler unchanged
+weighted <- function(distribution, weight) {
+  list(
+    log_prob = function(x) weight * distribution$log_prob(x),
+    sample = distribution$sample
+  )
 }
+
+beta_binomial_icc <- function(size, p, rho, weight = 1, dim = NULL) {
+  greta::.internals$nodes$constructors$distrib(
+    "beta_binomial_icc",
+    size,
+    p,
+    rho,
+    weight,
+    dim
+  )
+}
+
+beta_binomial_icc_distribution <- R6::R6Class(
+  "beta_binomial_icc_distribution",
+  inherit = greta::.internals$nodes$node_classes$distribution_node,
+  public = list(
+    weight = 1,
+    initialize = function(size, p, rho, weight, dim) {
+      stopifnot(is.numeric(weight), length(weight) == 1, weight >= 0)
+      as_greta_array <- greta::.internals$greta_arrays$as.greta_array
+      size <- as_greta_array(size)
+      p <- as_greta_array(p)
+      rho <- as_greta_array(rho)
+      dim <- greta::.internals$checks$check_dims(size, p, rho, target_dim = dim)
+      super$initialize("beta_binomial_icc", dim, discrete = TRUE)
+      self$add_parameter(size, "size")
+      self$add_parameter(p, "p")
+      self$add_parameter(rho, "rho")
+      self$weight <- weight
+    },
+    tf_distrib = function(parameters, dag) {
+      tf <- tensorflow::tf
+      constant <- function(x) tf$constant(x, dtype = parameters$p$dtype)
+      p <- tf$clip_by_value(
+        parameters$p,
+        constant(p_floor),
+        constant(1 - p_floor)
+      )
+      a <- p * (1 / parameters$rho - 1)
+      b <- a * (1 - p) / p
+      beta_binomial <- greta::.internals$nodes$distribution_classes$beta_binomial_distribution$public_methods$tf_distrib(
+        list(size = parameters$size, alpha = a, beta = b),
+        dag
+      )
+      weighted(beta_binomial, self$weight)
+    }
+  )
+)
 
 nearish <- function(x, y) {
   dplyr::near(x, y, tol = 1e-2)

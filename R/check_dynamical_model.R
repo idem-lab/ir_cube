@@ -117,7 +117,7 @@ p_r <- plogis(c(dynamical_logit(parameters, df, df, x_cell_years,
                                 cell_years_index)))
 rho_r <- c(parameters$rho_types)
 
-# the betabinomial log likelihood, parameterised as in betabinomial_p_rho() and
+# the betabinomial log likelihood, parameterised as in beta_binomial_icc() and
 # not clamped (dbetabinom() clamps p away from 0 and 1)
 a <- p_r * (1 / rho_r[df$type_id] - 1)
 b <- a * (1 - p_r) / p_r

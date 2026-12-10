@@ -1,3 +1,7 @@
 *.docx
 supp.pdf
 power_slides.pptx
+# supplement notes, collated outside git
+supp_*.md
+SUPP_DRAFTS_README.md
+malsim_calibration_review.md

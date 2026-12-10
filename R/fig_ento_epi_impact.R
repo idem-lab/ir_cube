@@ -1,955 +1,929 @@
-# Plot the decline (2000-2025 and projected 2025-2030) in the effectiveness of
-# ITNs across Africa due to IR. Plot the decline in both direct entomological
-# protection, and in epidemiological outcomes, based on Imperial and MAP models.
-
-# four panel plot:
-
-# A) Declining effectiveness of nets: timeseries with ribbon of uncertainty
-# (from Tas' estimates) giving average effectiveness of nets across Africa,
-# relative to a fully susceptible population
-
-# B) Declining impact of net distribution:
-# plot the 'no resistance' line in the second plot
-# add ribbon of uncertainty on Tas'
-
-# C) Spatial variation in effectiveness: plot quantiles of IR (2025) on a map
-
-# D) Significant spatial variation in impact of net distributions:
-# plot overall impact of nets as averages in these quantiles
+# Fig. 5 (#75): where pyrethroid-only or dual-AI nets are more cost-effective
+# across Africa, from the IR cube's susceptibility and the effectiveness curves
+# of our transmission simulations (R/net_sim_*.R). Methods and
+# captions: the supplement notes (not in git). Two figures:
+#   figures/epi_impact.png         Fig. 5: A effective coverage, B the ratio
+#                                  of dual-AI to pyrethroid-only effectiveness,
+#                                  C effectiveness over time, D the marginal
+#                                  map, over the hut-model posterior
+#   figures/epi_impact/epi_impact_pinned.png  the supplement's: the maps with
+#                                  the hut model pinned at the 2.5th (A) and
+#                                  97.5th (B) percentiles of the break-even
+#                                  difference
+# The numbers for the text are printed after the panels' data; the maps' class
+# shares are written to temporary/hut_model/fig5/class_shares.csv, for the tornado, with
+# a copy in outputs/epi_impact/.
 
 
 # load packages and functions
 source("R/packages.R")
 source("R/functions.R")
+source("R/model_covariates.R")
+source("R/bioassay_subset.R")
+source("R/two_stage_predictions.R")
+source("R/figure_cache.R")
+# the break-even (net prices and delivery costs)
+source("R/net_effectiveness.R")
+# the maps of the more cost-effective net
+source("R/cost_effective_maps.R")
+# the panels' axes and the ratio panel (B)
+source("R/ratio_panel.R")
+# the outputs of the hut-model analysis (temporary/hut_model): the effectiveness curves
+source("R/hut_model_functions.R")
+fig5_dir <- file.path(HUT_TMP, "fig5")
 
-# data to load:
-
-# spatial:
-# - Country borders for plotting
-# - pf transmission limits and water mask for plotting
-# - IR layers
-# - MAP net use (to manually project to 2030)
-# - MAP PR 2000 baseline
-# - MAP populations by year (projected to 2030)
-# other:
-# - Symons epi impact estimate
-# - Nash/Sherrard-Smith killing effect estimates
+# The panels' data are cached in temporary/fig_ento_epi_impact*.rds
+# (R/figure_cache.R), so changes to the plots alone rerun in seconds
 
 # years to plot for
 years_plot <- 2000:2030
 
-# load admin borders for plotting
-borders <- readRDS("data/clean/country_borders.RDS")
 
-# load mask with limits of transmission and water bodies for plotting
-pf_water_mask <- rast("data/clean/pfpr_water_mask.tif")
+# The two-stage posterior of llin_effective susceptibility k as the panels
+# weight it. The draws are those `map` of R/two_stage_maps.R summarises: 1000
+# paired draws of each LLIN pyrethroid's two-stage model
+# (R/two_stage_predictions.R), at every cell with a population at risk in any
+# year or within the limits of transmission. They are combined with the
+# llin_effective weights (llin_weights) as perfectly correlated, as the
+# published llin_effective SD map takes them (R/two_stage_maps.R): at each
+# cell and year, draw for draw, the weighted sum of the pyrethroids' draws
+# sorted (comonotone), put in the order of the weighted sum of their draws as
+# drawn, so that each draw keeps that sum's pattern across cells and years.
+# Sorting keeps each cell's posterior mean.
+#
+# Any effectiveness curve e(k) that is linear between the knots k = 0, 0.01,
+# ..., 1 is a weighted sum of the hat functions at the knots, with weights
+# e(knot), so its sums over cells are those of the hat functions, weighted by
+# e(knot) (curve_draws()). Each cell is in the band of its PfPR in 2000
+# between prevalence_breaks, for the curves of the band's prevalence level.
+# For each draw, band and year, the sums over the band's cells of the hat
+# functions of k, weighted:
+#   basis_2000  by the population at risk in 2000, for the mean effectiveness
+#               (panel C)
+#   basis_use   by pyrethroid-only net use times the year's population at
+#               risk weights, for their effective coverage (panel A);
+#               use_weight the sum of these weights
+#   basis_use_pbo, basis_use_dual_ai (and use_weight_pbo,
+#               use_weight_dual_ai)  likewise for PBO and dual-AI net use
+# and for each cell, its population at risk in 2025, its band, and from its
+# 2025 susceptibility: the posterior means of the hat functions at k = 0,
+# 0.2, ..., 1, for the mean of any curve linear between them; and the number
+# of its draws at or below each knot (below, cells x knots), for its posterior
+# probability of exceeding any break-even susceptibility k* (the maps;
+# cost_effective_class()), or a mixture of them, by interpolation. So a change
+# in the effectiveness curves or in k* needs no rerun. The cells are processed
+# in chunks of chunk_size cells, each holding all the draws of its cells; the
+# results do not depend on it
+compute_epi_draws <- function(years_plot, net_type_files, llin_weights,
+                              prevalence_breaks, chunk_size = 1250) {
+  terraOptions(todisk = TRUE)
+  baseline_year <- 1995
+  years_all <- baseline_year:max(years_plot)
+  year_index <- match(years_plot, years_all)
+  index_2025 <- match(2025, years_plot)
 
-# - IR layers (susceptibility to the pyrethroids used in LLINs), of the
-# two-stage model (R/two_stage_maps.R)
-ir <- rast(ir_map_files("llin_effective", years_plot))
-names(ir) <- years_plot
-
-# - MAP net use (to manually project to 2030)
-nets <- rast("data/clean/net_use_cube.tif")
-names(nets) <- str_remove(names(nets), "^nets_")
-latest_nets <- max(as.numeric(names(nets)))
-end_year <- max(years_plot)
-nets <- post_pad_cube(nets, end_year)
-
-# - MAP PR 2000 baseline
-pr2000 <- rast("data/clean/pfpr_2000.tif")
-
-# - MAP populations by year (projected to 2030)
-pop <- rast("data/clean/pop_cube.tif")
-names(pop) <- str_remove(names(pop), "^pop_")
-pop_future <- rast("data/clean/pop_cube_future.tif")
-names(pop_future) <- str_remove(names(pop_future), "^pop_")
-pop_all <- c(pop, pop_future)
-
-# other:
-
-# Encode Symons et al. PMI function for relative effectiveness of ITNs at
-# reducing logit-PfPR (reduction in on the log-odds ratio), compared to in the absence
-# of resistance.
-
-# when susceptibility is 100%, the ITN effectiveness parameter has full effect
-# (multiplier 1), when susceptibility is 0%, the ITN effectiveness parameter has
-# 54% (multiplier 0.54).
-
-# compute the relative epi impact from the posterior mean of the parameters
-epi_function_mean <- function(susceptibility) {
-  1 - 0.46 * (1 - susceptibility)
-}
-
-# The log-odds ratio for malaria infection under full ITN coverage (relative to
-# no ITN coverage) is -1.68, which corresponds to an odds ratio of 0.186374.
-# With a fully-resistant vector population, this is would reduce to 54% of its
-# previous value, -0.9072, giving an odds ratio of 0.4036529.
-
-# Alternative interpretation: the odds ratio for a population with 100% coverage
-# and 100% resistance is equivalent to that of a population with 54% coverage
-# and 0% resistance.
-
-# get the estimate and SD. for the parameters behind this model, to be able to
-# propagate variance through the subsequent calculations
-
-# beta_0 = beta_{physical} = 'ITN_physical'
-#   beta_0 ~ N(-1.68, 0.11^2)
-# beta_1 = beta_{penalty} = 'ITN_insecticidal_penalty'
-#   beta_1 ~ N(0.78, 0.12^2)
-
-# the log odds (contribution to the linear predictor) is computed from these
-# parameters, with a non-linear function of ITN coverage f(ITN) and
-# susceptibility k:
-
-#   log_odds = beta_0 * f(ITN) + beta_1 * (1 - k) * f(ITN)
-#            = f(ITN) * (beta_0 + beta_1 * (1 - k))
-
-# we can therefore factorise to get a net effectiveness measure g(k):
-#   log_odds = f(ITN) * g(k)
-#   g(k) = beta_0 + beta_1 * (1 - k)
-
-# from which we can obtain a *relative* net effectiveness, giving the
-# effectiveness relative to a fully susceptible population (k = 1):
-#   g*(k) = g(k) / g(1)
-
-# since:
-#   g(1) = beta_0 + beta_1 * (1 - k)
-#        = beta_0 + beta_1 * 0
-#        = beta_0
-# we have:
-#   g*(k) = g(k) / beta_0
-#         = (beta_0 + beta_1 * (1 - k)) / beta_0
-#         = 1 + (beta_1 * (1 - k)) / beta_0
-
-# this is equivalent to a ratio of normal distributions, but with non-zero means
-# it doesn't have a closed form (that I know of), so I will compute credible
-# intervals of effectiveness by Monte Carlo simulation.
-
-
-
-# generate a version of the epi function, drawn at random from the posteriors
-# given in Symons et al. Note we are assuming that they are independent, since
-# the posterior correlation is not given.
-make_stochastic_epi_function <- function() {
-  beta_0 <- rnorm(1, -1.68, 0.11)
-  beta_1 <- rnorm(1, 0.78, 0.12)
-  function(susceptibility) {
-    1 + (beta_1 * (1 - susceptibility)) / beta_0
+  # the cells, and their weights: population at risk (population times PfPR in
+  # 2000), at the cells with a susceptibility map
+  ir <- rast(ir_map_files("llin_effective", years_plot))
+  names(ir) <- years_plot
+  pr2000 <- rast("data/clean/pfpr_2000.tif")
+  pop_all <- c(rast("data/clean/pop_cube.tif"),
+               rast("data/clean/pop_cube_future.tif"))
+  names(pop_all) <- str_remove(names(pop_all), "^pop_")
+  population_at_risk <- terra::mask(pop_all[[as.character(years_plot)]] *
+                                      pr2000, ir)
+  nets_by_type <- lapply(net_type_files, function(file) {
+    nets <- rast(file)
+    names(nets) <- str_remove(names(nets), "^nets_")
+    post_pad_cube(nets, max(years_plot))[[as.character(years_plot)]]
+  })
+  selected <- terra::app(population_at_risk, sum, na.rm = TRUE) > 0 |
+    !is.na(rast("data/clean/pfpr_water_mask.tif"))
+  selected <- terra::mask(selected, ir[["2025"]])
+  cells <- which(terra::values(selected, mat = FALSE) == 1)
+  country <- as.character(terra::extract(
+    rast("data/clean/country_raster.tif"), cells)$country_name)
+  cells <- cells[!is.na(country)]
+  country <- country[!is.na(country)]
+  at_cells <- function(x) {
+    values <- as.matrix(terra::extract(x, cells))
+    values[is.na(values)] <- 0
+    values
   }
+  people <- at_cells(population_at_risk)
+  stopifnot(isTRUE(all.equal(
+    colSums(people),
+    global(population_at_risk, "sum", na.rm = TRUE)$sum,
+    check.attributes = FALSE)))
+  weight_2000 <- people[, "2000"] / sum(people[, "2000"])
+  # net use weights by type: cells x years each
+  weight_people <- sweep(people, 2, colSums(people), "/")
+  weight_use <- lapply(nets_by_type, function(nets) {
+    weight_people * at_cells(nets)
+  })
+  people_2025 <- people[, "2025"]
+  map_2025 <- at_cells(ir[["2025"]])[, 1]
+  band <- findInterval(at_cells(pr2000)[, 1], prevalence_breaks) + 1
+  n_bands <- length(prevalence_breaks) + 1
+  rm(people, weight_people, population_at_risk, nets_by_type, selected, ir,
+     pop_all, pr2000)
+
+  # the draws of each pyrethroid (the map's: same draws, batches and seeds)
+  data <- modelled_bioassays(baseline_year)$df
+  setups <- lapply(names(llin_weights), function(type) {
+    setup <- two_stage_setup(type, years = years_all, data = data,
+                             n_draws = 1000, batch_size = 100,
+                             baseline_year = baseline_year)
+    # of the fit, the draws need only the meshes and t0 (project_cells(),
+    # without noise): the rest, mostly the Hessian's factor, is 0.85 GB a type
+    setup$fit <- setup$fit[c("t0", "mesh", "mesh_xi")]
+    message(format(Sys.time(), "%H:%M:%S"), " set up ", type)
+    setup
+  })
+  rm(data)
+  stopifnot(length(unique(lapply(setups, `[[`, "design"))) == 1,
+            length(unique(lapply(setups, `[[`, "batches"))) == 1)
+  n_draws <- setups[[1]]$n_draws
+
+  # the columns of x, each sorted; and x with each column's values replaced by
+  # those of `sorted`, rank for rank
+  column_sort <- function(x) {
+    matrix(x[order(col(x), x, method = "radix")], nrow(x))
+  }
+  by_rank <- function(x, sorted) {
+    x[order(col(x), x, method = "radix")] <- sorted
+    x
+  }
+
+  # the posterior means of the hat functions at k = 0, 0.2, ..., 1 of each
+  # cell's 2025 susceptibility, from its draws (draws x cells)
+  cell_summary <- function(k_2025) {
+    out <- cell_basis(k_2025)
+    colnames(out) <- paste0("basis_", seq(0, 100, by = 20))
+    out
+  }
+
+  # each k (draws x cells) split between its two neighbouring knots, in
+  # proportion to its closeness: the knot below (0 to n_knots - 2) and the
+  # share of the knot above
+  n_knots <- 101
+  split_knots <- function(k, n_knots) {
+    position <- k * (n_knots - 1)
+    lower <- pmin(floor(position), n_knots - 2)
+    list(lower = lower, upper_share = position - lower)
+  }
+  # the sums over each band's cells of the hat functions at the knots, draws
+  # x knots x bands x columns of weights (cells x 4), from the cells' bands
+  basis_sums <- function(k, weights, band) {
+    knots <- split_knots(k, n_knots)
+    lower <- knots$lower + n_knots * (band[col(k)] - 1)
+    group <- as.integer(c(row(k) + n_draws * lower,
+                          row(k) + n_draws * (lower + 1)))
+    sums <- rowsum(c(1 - knots$upper_share, knots$upper_share) *
+                     weights[c(col(k), col(k)), , drop = FALSE],
+                   group, reorder = FALSE)
+    out <- matrix(0, n_draws * n_knots * n_bands, ncol(weights))
+    out[as.integer(rownames(sums)), ] <- sums
+    array(out, c(n_draws, n_knots, n_bands, ncol(weights)))
+  }
+  # the number of draws at or below each knot (cells x knots)
+  knots <- seq(0, 1, length.out = n_knots)
+  cell_below <- function(sorted_2025) {
+    below <- matrix(vapply(knots, function(knot) colSums(sorted_2025 <= knot),
+                           numeric(ncol(sorted_2025))),
+                    ncol = n_knots)
+    storage.mode(below) <- "integer"
+    below
+  }
+  # the posterior means of the hat functions at k = 0, 0.2, ..., 1 (cells x 6,
+  # a matrix also for one cell)
+  cell_basis <- function(k) {
+    knots <- split_knots(k, 6)
+    matrix(sapply(0:5, function(knot) {
+      colMeans((knots$lower == knot) * (1 - knots$upper_share) +
+                 (knots$lower == knot - 1) * knots$upper_share)
+    }), ncol = 6)
+  }
+
+  # the sums of a group of cells (rows of the cells above): the draws of all
+  # their cells and years, a chunk of cells at a time, then weighted and summed
+  group_sums <- function(group) {
+    group_cells <- two_stage_cells(setups[[1]], cells[group], country[group])
+    chunks <- split(seq_along(group), ceiling(seq_along(group) / chunk_size))
+    empty <- array(0, c(n_draws, n_knots, n_bands, length(years_plot)))
+    sums <- list(basis_2000 = empty, basis_use = empty, basis_use_pbo = empty,
+                 basis_use_dual_ai = empty)
+    stats <- vector("list", length(chunks))
+    below <- vector("list", length(chunks))
+    for (i in seq_along(chunks)) {
+      rows <- group[chunks[[i]]]
+      chunk <- two_stage_chunk(setups[[1]], group_cells, chunks[[i]])
+      # k as drawn, and the weighted sum of the sorted draws
+      k <- array(0, c(n_draws, length(rows), length(years_plot)))
+      k_sorted <- k
+      for (t in seq_along(setups)) {
+        k_t <- array(0, dim(k))
+        start <- 0
+        for (b in seq_along(setups[[t]]$batches)) {
+          index <- start + seq_along(setups[[t]]$batches[[b]])
+          logit <- two_stage_logit_batch(setups[[t]], b, chunk)$two_stage
+          for (j in seq_along(years_plot)) {
+            k_t[index, , j] <- plogis(logit[[year_index[j]]])
+          }
+          start <- max(index)
+        }
+        k <- k + llin_weights[[t]] * k_t
+        for (j in seq_along(years_plot)) {
+          k_sorted[, , j] <- k_sorted[, , j] + llin_weights[[t]] *
+            column_sort(matrix(k_t[, , j], n_draws))
+        }
+        rm(k_t)
+      }
+      for (j in seq_along(years_plot)) {
+        k[, , j] <- by_rank(matrix(k[, , j], n_draws),
+                            matrix(k_sorted[, , j], n_draws))
+      }
+      stats[[i]] <- cbind(cell = cells[rows], people_2025 = people_2025[rows],
+                          band = band[rows],
+                          cell_summary(matrix(k_sorted[, , index_2025],
+                                              n_draws)))
+      below[[i]] <- cell_below(matrix(k_sorted[, , index_2025], n_draws))
+      rm(k_sorted)
+      # check: these are the map's draws (their means)
+      stopifnot(max(abs(colMeans(matrix(k[, , index_2025], n_draws)) -
+                          map_2025[rows])) < 1e-5)
+      for (j in seq_along(years_plot)) {
+        sums_j <- basis_sums(matrix(k[, , j], n_draws),
+                             cbind(weight_2000[rows],
+                                   weight_use$pyrethroid[rows, j],
+                                   weight_use$pbo[rows, j],
+                                   weight_use$dual_ai[rows, j]),
+                             band[rows])
+        for (w in seq_along(sums)) {
+          sums[[w]][, , , j] <- sums[[w]][, , , j] + sums_j[, , , w]
+        }
+      }
+      rm(k, chunk)
+      if (i %% 5 == 0) {
+        message(format(Sys.time(), "%H:%M:%S"), " cells ", min(group), "-",
+                max(group), ": ", i, " of ", length(chunks), " chunks")
+      }
+    }
+    sums$stats <- do.call(rbind, stats)
+    sums$below <- do.call(rbind, below)
+    sums
+  }
+
+  # in one process: 6 h with OpenBLAS (8 threads), 23 GB at peak
+  invisible(gc())
+  message(format(Sys.time(), "%H:%M:%S"), " drawing ", length(cells), " cells")
+  sums <- group_sums(seq_along(cells))
+  list(
+    knots = knots,
+    basis_2000 = sums$basis_2000,
+    basis_use = sums$basis_use,
+    basis_use_pbo = sums$basis_use_pbo,
+    basis_use_dual_ai = sums$basis_use_dual_ai,
+    use_weight = colSums(weight_use$pyrethroid),
+    use_weight_pbo = colSums(weight_use$pbo),
+    use_weight_dual_ai = colSums(weight_use$dual_ai),
+    n_draws = n_draws,
+    cells = as_tibble(sums$stats),
+    below = sums$below
+  )
 }
 
+# net use by type (R/prep_net_use_pyrethroid.R): MITN run 06 use times each
+# group's share of the net crop in the admin 1 unit. The pyrethroid-only nets
+# are the model's (net_use_file(), R/model_covariates.R): LLINs, and
+# conventional ITNs counting as 0.25 of an LLIN
+net_type_files <- c(pyrethroid = net_use_file(selection_design()),
+                    pbo = "data/clean/net_use_pbo_cube.tif",
+                    dual_ai = "data/clean/net_use_dual_ai_cube.tif")
 
-# make a batch of them
-n_sims <- 100
-epi_functions_list <- replicate(n_sims,
-                                make_stochastic_epi_function(),
-                                simplify = FALSE)
+# The effectiveness curves of each region's nets (R/net_sim_emulator.R curves): for every
+# stratum, prevalence level, hut-model draw and k = 0, 0.01, ..., 1, the
+# effectiveness of pyrethroid-only (e), dual-AI (e_d) and PBO nets (e_pbo_east,
+# e_pbo_west), relative to a pyrethroid-only net at k = 1
+regions <- c("east", "west")
+stratum_curves <- lapply(setNames(nm = regions), function(region) {
+  curves <- readRDS(file.path(fig5_dir, paste0("curves_", region, ".rds")))
+  stopifnot(curves$region == region,
+            isTRUE(all.equal(curves$break_even, break_even)))
+  mutate(curves$stratum_curves, threshold = break_even * e_d)
+})
+prevalence_levels <- sort(unique(stratum_curves$east$prevalence))
+stopifnot(identical(prevalence_levels,
+                    sort(unique(stratum_curves$west$prevalence))))
 
+# the posterior of effectiveness and susceptibility, as the panels weight it
+# (6 h in one process; see compute_epi_draws())
+llin_weights <- unlist(readRDS("temporary/ingredient_weights.RDS"))
+# the bands of PfPR in 2000 nearest each prevalence level, between their
+# midpoints
+prevalence_breaks <- head(prevalence_levels, -1) + diff(prevalence_levels) / 2
+draws <- cached_figure_data(
+  "temporary/fig_ento_epi_impact_draws.rds", compute_epi_draws,
+  args = list(years_plot = years_plot, net_type_files = net_type_files,
+              llin_weights = llin_weights,
+              prevalence_breaks = prevalence_breaks),
+  sources = c("R/packages.R", "R/functions.R", "R/model_covariates.R",
+              "R/bioassay_subset.R", "R/two_stage_predictions.R"),
+  inputs = c(ir_map_files("llin_effective", years_plot), net_type_files,
+             two_stage_figure_inputs(names(llin_weights)))
+)
+# the last year of net use data
+latest_nets <- max(as.numeric(str_remove(
+  names(rast(net_type_files[["pyrethroid"]])), "^nets_")))
 
-# # check this is defined correctly:
-# susc <- seq(0, 1, length.out = 100)
-# plot(epi_function(susc) ~ susc,
-#      ylim = c(0, 1),
-#      type = "l")
-# for (i in seq_len(n_sims)) {
-#   lines(epi_functions_list[[i]](susc) ~ susc,
-#         lwd = 0.1)
-# }
-
-# perform calculations:
-
-# define the weights for net effectiveness (weight by where nets are in use) and
-# population-level impact (weight by population at risk)
-
-# convert a raster layer into spatial weights (pixels sum to 1) to get averages
-# over space
-normalise <- function(x) {
-  total <- global(x, "sum", na.rm = TRUE)[1, 1]
-  x / total
+# Each region's curves as the points of piecewise linear curves, each stratum
+# at each prevalence level a setting (curve_points[[<region><variant>]];
+# band_curves(), R/cost_effective_maps.R):
+#   <region>             the posterior-mean curves over the hut-model draws:
+#                        effectiveness (e), threshold (the break-even
+#                        e*(D) e_d), dual, pbo_east, pbo_west
+#   <region>_draws       every hut-model draw of every stratum a setting
+#                        (draw_points()), for the single map
+#   <region>_pinned_<q>  for the two maps: each setting's break-even
+#                        difference at a quantile over the hut-model draws
+#                        (pinned_points()): the 2.5th percentile (lo) and the
+#                        97.5th (hi), the 95% interval of panel B
+pinned_quantiles <- c(lo = 0.025, hi = 0.975)
+curve_points <- list()
+for (region in regions) {
+  sc <- stratum_curves[[region]]
+  # the posterior-MEAN curves, consistent with A and C's posterior means
+  curve_points[[region]] <- sc %>%
+    group_by(prevalence, setting = stratum, susceptibility = k) %>%
+    summarise(effectiveness = mean(e), threshold = mean(threshold),
+              dual = mean(e_d), pbo_east = mean(e_pbo_east),
+              pbo_west = mean(e_pbo_west), .groups = "drop")
+  curve_points[[paste0(region, "_draws")]] <- draw_points(sc, break_even)
+  for (quantile_name in names(pinned_quantiles)) {
+    curve_points[[paste0(region, "_pinned_", quantile_name)]] <-
+      pinned_points(sc, break_even, pinned_quantiles[[quantile_name]])
+  }
+  stopifnot(!anyNA(curve_points[[region]]))
 }
 
-# cube of net use weights
-net_weights <- sapp(nets, normalise)
-
-# cube of population at risk (potential infected population, in absence of
-# interventions) weights
-infection_weights <- sapp(pop_all * pr2000, normalise)
-
-
-# First, get the average net use across Africa, weighted by population at risk.
-# This gives us the fraction of the maximum possible impact our net
-# distributions have, in the absence of resistance. If net use was 100% for all
-# populations at risk, this would equal 1. It is lower due to imperfect net
-# coverage (but not due to IR).
-net_impact_no_ir <- global(
-  x = nets * infection_weights,
-  fun = "sum",
-  na.rm = TRUE
+# The nets' effectiveness depends on region (PBO nets: East phi_E, West and
+# Central phi; all nets through the resistance scalings), but the sums of hat
+# functions (compute_epi_draws()) are by band of PfPR only. So each band's
+# curve in each year is the mixture of the regions' curves, weighted by the
+# band's net use of that type in each region (net use times the year's
+# population at risk), or by its population at risk in 2000 (panel C): exact
+# where those weights in the two regions share a distribution of k. Regions
+# from the UN M49 scheme (country_region_lookup(), R/functions.R): East =
+# Eastern Africa, Southern Africa and Sudan; West and Central = the rest
+# (Western and Middle Africa; the rest of Northern Africa has almost no
+# population at risk). Returns the cells' regions (east; each cell's map takes
+# its own region's curves), the East's shares (bands x years; 0.5 where a band
+# has none) of the use of each net type and of the population at risk in 2000
+# (par_2000), and each type's share of net use in 2024, Africa-wide (the people
+# using a net of the type over the people using any)
+compute_region_shares <- function(years_plot, net_type_files, cells, band,
+                                  n_bands) {
+  terraOptions(todisk = TRUE)
+  ir <- rast(ir_map_files("llin_effective", years_plot))
+  pr2000 <- rast("data/clean/pfpr_2000.tif")
+  pop_all <- c(rast("data/clean/pop_cube.tif"),
+               rast("data/clean/pop_cube_future.tif"))
+  names(pop_all) <- str_remove(names(pop_all), "^pop_")
+  nets_by_type <- lapply(net_type_files, function(file) {
+    nets <- rast(file)
+    names(nets) <- str_remove(names(nets), "^nets_")
+    post_pad_cube(nets, max(years_plot))[[as.character(years_plot)]]
+  })
+  at_cells <- function(x) {
+    values <- as.matrix(terra::extract(x, cells))
+    values[is.na(values)] <- 0
+    values
+  }
+  people <- at_cells(pop_all[[as.character(years_plot)]]) *
+    at_cells(pr2000)[, 1] * (at_cells(!is.na(ir)) > 0)
+  country <- as.character(terra::extract(
+    rast("data/clean/country_raster.tif"), cells)$country_name)
+  regions <- country_region_lookup()
+  region <- regions$region[match(country, regions$country_name)]
+  east <- region %in% c("Eastern Africa", "Southern Africa") |
+    country %in% "Sudan"
+  shares_of <- function(weight) {
+    total <- rowsum(weight, factor(band, seq_len(n_bands)))
+    share <- rowsum(weight * east, factor(band, seq_len(n_bands))) / total
+    share[total == 0] <- 0.5
+    dimnames(share) <- list(NULL, years_plot)
+    share
+  }
+  east_share <- lapply(nets_by_type, function(nets) {
+    shares_of(people * at_cells(nets))
+  })
+  east_share$par_2000 <- shares_of(matrix(people[, "2000"], nrow(people),
+                                          length(years_plot)))
+  use_2024 <- vapply(nets_by_type, function(nets) {
+    global(nets[["2024"]] * pop_all[["2024"]], "sum", na.rm = TRUE)$sum
+  }, numeric(1))
+  list(east = east, east_share = east_share,
+       use_shares_2024 = use_2024 / sum(use_2024))
+}
+region_shares <- cached_figure_data(
+  "temporary/fig_ento_epi_impact_regions.rds", compute_region_shares,
+  args = list(years_plot = years_plot, net_type_files = net_type_files,
+              cells = draws$cells$cell, band = draws$cells$band,
+              n_bands = length(prevalence_breaks) + 1),
+  sources = c("R/packages.R", "R/functions.R", "R/model_covariates.R"),
+  inputs = c(ir_map_files("llin_effective", years_plot), net_type_files,
+             "data/clean/pfpr_2000.tif", "data/clean/pop_cube.tif",
+             "data/clean/pop_cube_future.tif",
+             "data/clean/country_raster.tif",
+             "data/raw/UNSD — Methodology.csv")
 )
+# the East's shares, by net type and of the population at risk in 2000
+use_shares <- region_shares$east_share
 
-
-# Now average epi impacts, accounting for IR (both per net and at population
-# level)
-
-# cube of net relative epi impact of a net in each pixel (using the posterior
-# mean function)
-relative_epi_impact_mean <- terra::app(ir, epi_function_mean)
-names(relative_epi_impact_mean) <- names(ir)
-
-# average the epi impact of the nets in use across Africa to get the temporal
-# trends in impact of each net (using the posterior mean function)
-average_epi_impact_mean <- global(
-  x = relative_epi_impact_mean * net_weights,
-  fun = "sum",
-  na.rm = TRUE
-)
-
-# average the epi impact of the whole net distribution program across Africa to
-# get the temporal trends in impact of net distribution (using the posterior
-# mean function)
-net_impact_epi_impact_mean <- global(
-  x = nets * relative_epi_impact_mean * infection_weights,
-  fun = "sum",
-  na.rm = TRUE
-)
-
-
-# compute population-at-risk-weighted quantiles of 2025 LLIN effectiveness, to
-# divide up the map into different regions
-vals <- infection_weights[["2025"]][]
-cells <- which(!is.na(vals) & vals > 0)
-
-impact_2025 <- relative_epi_impact_mean[["2025"]][cells][, 1]
-infection_weights_2025 <- infection_weights[["2025"]][cells][, 1]
-
-# n_bands <- 3
-# cuts <- seq(0, 1, length.out = n_bands + 1)
-cuts <- c(0, 0.5, 0.9, 1)
-quants <- Hmisc::wtd.quantile(x = impact_2025,
-                              weights = infection_weights_2025,
-                              probs = cuts,
-                              normwt = TRUE)
-
-# redefine endpoints, in case there are out-of-bounds effectiveness results
-# outside PAR
-n_quants <- length(quants)
-quants[1] <- 0
-quants[n_quants] <- 1
-
-# do reclassification on ir_2025 to map the bands. Do 'right = NA' to include
-# both upper and lower bounds
-rcl <- cbind(from = quants[-n_quants],
-             to = quants[-1],
-             becomes = seq_len(n_quants - 1))
-bands <- terra::classify(relative_epi_impact_mean[["2025"]],
-                         rcl,
-                         right = NA)
-names <- data.frame(
-  from = 3:1,
-  to = c("highest", "medium", "lowest")
-)
-levels(bands) <- names
-
-# create net weights and infection weights subsetted to each of these bands, to
-# compute effectiveness over time in each
-
-nets_highest <- nets * (bands == "highest")
-net_weights_highest <- sapp(nets_highest, normalise)
-
-nets_medium <- nets * (bands == "medium")
-net_weights_medium <- sapp(nets_medium, normalise)
-
-nets_lowest <- nets * (bands == "lowest")
-net_weights_lowest <- sapp(nets_lowest, normalise)
-
-# compute posterior means for these
-average_epi_impact_mean_highest <- global(
-  x = relative_epi_impact_mean * net_weights_highest,
-  fun = "sum",
-  na.rm = TRUE
-)
-
-average_epi_impact_mean_medium <- global(
-  x = relative_epi_impact_mean * net_weights_medium,
-  fun = "sum",
-  na.rm = TRUE
-)
-
-average_epi_impact_mean_lowest <- global(
-  x = relative_epi_impact_mean * net_weights_lowest,
-  fun = "sum",
-  na.rm = TRUE
-)
-
-# 
-# plot(average_epi_impact_mean_lowest$sum ~ years_plot,
-#      ylim = c(0, 1),
-#      type = "l")
-# lines(average_epi_impact_mean_medium$sum ~ years_plot)
-# lines(average_epi_impact_mean_highest$sum ~ years_plot)
-# abline(v = latest_nets)
-
-# Now do the same under a Monte Carlo simulation, to get credible intervals on
-# these
-n_years <- length(years_plot)
-individual_net_impact_sims <- 
-  individual_net_impact_sims_highest <- 
-  individual_net_impact_sims_medium <- 
-  individual_net_impact_sims_lowest <- 
-  net_distribution_impact_sims <- matrix(NA, nrow = n_years, ncol = n_sims)
-rownames(individual_net_impact_sims) <-
-  rownames(individual_net_impact_sims_highest) <-
-  rownames(individual_net_impact_sims_medium) <-
-  rownames(individual_net_impact_sims_lowest) <- 
-  rownames(net_distribution_impact_sims) <- years_plot
-
-for (i in seq_len(n_sims)) {
-  print(i)
-  
-  relative_epi_impact_sim <- terra::app(ir, epi_functions_list[[i]])
-  names(relative_epi_impact_sim) <- names(ir)
-  
-  average_epi_impact_sim <- global(
-    x = relative_epi_impact_sim * net_weights,
-    fun = "sum",
-    na.rm = TRUE
-  )
-  
-  individual_net_impact_sims[, i] <- average_epi_impact_sim$sum
-  
-  # same for low, medium, high
-  average_epi_impact_sim_highest <- global(
-    x = relative_epi_impact_sim * net_weights_highest,
-    fun = "sum",
-    na.rm = TRUE
-  )
-  average_epi_impact_sim_medium <- global(
-    x = relative_epi_impact_sim * net_weights_medium,
-    fun = "sum",
-    na.rm = TRUE
-  )
-  average_epi_impact_sim_lowest <- global(
-    x = relative_epi_impact_sim * net_weights_lowest,
-    fun = "sum",
-    na.rm = TRUE
-  )
-  individual_net_impact_sims_highest[, i] <- average_epi_impact_sim_highest$sum
-  individual_net_impact_sims_medium[, i] <- average_epi_impact_sim_medium$sum
-  individual_net_impact_sims_lowest[, i] <- average_epi_impact_sim_lowest$sum
-  
-  # now (for all bands) do the impact of net distribution
-  net_impact_epi_impact_sim <- global(
-    x = nets * relative_epi_impact_sim * infection_weights,
-    fun = "sum",
-    na.rm = TRUE
-  )
-  
-  net_distribution_impact_sims[, i] <- net_impact_epi_impact_sim$sum
-  
+# each draw's sum over cells of a curve, each band's settings averaged, the
+# regions' curves of each band mixed by east_share (bands x years), from the
+# sums of the hat functions (basis, draws x knots x bands x years;
+# compute_epi_draws()): east_column of the East's curves (east_set) and
+# west_column of West and Central's (west_set). draws x years
+mixed_curve_draws <- function(basis, east_set, west_set, east_column,
+                              west_column, east_share) {
+  east <- sapply(band_curves(curve_points[[east_set]], draws$knots,
+                             east_column), rowMeans)
+  west <- sapply(band_curves(curve_points[[west_set]], draws$knots,
+                             west_column), rowMeans)
+  `colnames<-`(sapply(seq_along(years_plot), function(j) {
+    e_knots <- sweep(east, 2, east_share[, j], "*") +
+      sweep(west, 2, 1 - east_share[, j], "*")
+    matrix(basis[, , , j], dim(basis)[1]) %*% as.vector(e_knots)
+  }), years_plot)
+}
+# the same for one column of both regions' posterior-mean curves
+curve_draws <- function(basis, east_share, column = "effectiveness") {
+  mixed_curve_draws(basis, "east", "west", column, column, east_share)
+}
+# PBO nets: the East's PBO curve mixed with West and Central's by the bands'
+# shares of PBO use in each year
+pbo_curve_draws <- function(basis) {
+  mixed_curve_draws(basis, "east", "west", "pbo_east", "pbo_west",
+                    use_shares$pbo)
 }
 
+# each hut-model draw's break-even difference d = e - e*(D) e_d averaged as
+# panel C's lines are (curve_draws()): each band's settings (the strata)
+# averaged, the regions' curves of each band mixed by east_share (bands x
+# years), and summed over the cells by the sums of the hat functions (basis,
+# draws x knots x bands x years) at their posterior means over the two-stage
+# draws. So that the break-even's interval is taken over the hut-model draws
+# after the averaging, as the ratio panel's band is. Hut-model draws x years
+hut_draw_differences <- function(basis, east_share) {
+  basis <- colMeans(basis)   # knots x bands x years
+  # each band's d of a region's curves: hut-model draws x knots, the strata
+  # (the settings with the same draw) averaged
+  region_differences <- function(region) {
+    points <- curve_points[[paste0(region, "_draws")]]
+    setting_draws <- distinct(points, setting, draw)
+    map2(band_curves(points, draws$knots),
+         band_curves(points, draws$knots, "threshold"),
+         function(e, threshold) {
+           draw <- setting_draws$draw[match(colnames(e), setting_draws$setting)]
+           rowsum(t(e - threshold), draw) / as.vector(table(draw))
+         })
+  }
+  east <- region_differences("east")
+  west <- region_differences("west")
+  stopifnot(identical(lapply(east, rownames), lapply(west, rownames)))
+  `colnames<-`(sapply(seq_along(years_plot), function(j) {
+    Reduce(`+`, lapply(seq_along(east), function(b) {
+      (east_share[b, j] * east[[b]] + (1 - east_share[b, j]) * west[[b]]) %*%
+        basis[, b, j]
+    }))
+  }), years_plot)
+}
 
-# compute credible intervals of each of these over time
-individual_net_impact_cis <- apply(individual_net_impact_sims,
-                                   1,
-                                   quantile,
-                                   c(0.25, 0.75))
-individual_net_impact_cis_highest <- apply(individual_net_impact_sims_highest,
-                                          1,
-                                          quantile,
-                                          c(0.25, 0.75))
-individual_net_impact_cis_medium <- apply(individual_net_impact_sims_medium,
-                                          1,
-                                          quantile,
-                                          c(0.25, 0.75))
-individual_net_impact_cis_lowest <- apply(individual_net_impact_sims_lowest,
-                                          1,
-                                          quantile,
-                                          c(0.25, 0.75))
-net_distribution_impact_cis <- apply(net_distribution_impact_sims,
-                                     1,
-                                     quantile,
-                                     c(0.25, 0.75))
+# the coverage of a net type without resistance, every net at its curve's
+# value at k = 1 (its band's settings averaged): the band's use (the sum of
+# its hat functions, the same in every draw) times that value, east_column of
+# the East's posterior-mean curves and west_column of West and Central's mixed
+# by east_share (bands x years), as mixed_curve_draws(): a vector over years
+no_resistance_coverage <- function(basis, east_column, west_column,
+                                   east_share) {
+  use <- apply(basis[1, , , , drop = FALSE], c(3, 4), sum)   # bands x years
+  at_1 <- function(column, region) {
+    sapply(band_curves(curve_points[[region]], 1, column), mean)
+  }
+  e_1 <- at_1(east_column, "east") * east_share +
+    at_1(west_column, "west") * (1 - east_share)
+  colSums(use * e_1)
+}
 
+# the credible intervals of the ribbons
+interval <- 0.95
 
-# panel A: Declining effectiveness of nets
-# mean and CI of "individual_net_impact" over time
+# the posterior mean and credible interval of draws x years
+posterior_summary <- function(x) {
+  tibble(
+    year = years_plot,
+    mean = colMeans(x),
+    lower = apply(x, 2, quantile, (1 - interval) / 2),
+    upper = apply(x, 2, quantile, 1 - (1 - interval) / 2)
+  )
+}
 
-# all data
-panel_a_data <- tibble(
-  year = years_plot,
-  mean = average_epi_impact_mean$sum,
-  upper = individual_net_impact_cis[1, ],
-  lower = individual_net_impact_cis[2, ]
+# the data of panels A and C:
+#   a  effective coverage by net type, its total and interval, and the
+#      counterfactual without IR. Columns: pyrethroid_use, pbo_use and
+#      dual_ai_use, each type's use averaged over the population at risk;
+#      pyrethroid, pbo and dual_ai, effective coverage; pbo_no_ir and
+#      dual_ai_no_ir, it without resistance
+#   c  the effectiveness of a pyrethroid-only net over the population at risk
+#      in 2000, and the break-even there (its posterior mean; and
+#      threshold_band_lo and threshold_band_hi, its 95% interval over the
+#      hut-model draws: hut_draw_differences())
+coverage_pyrethroid <- curve_draws(draws$basis_use, use_shares$pyrethroid)
+coverage_pbo <- pbo_curve_draws(draws$basis_use_pbo)
+coverage_dual <- curve_draws(draws$basis_use_dual_ai, use_shares$dual_ai,
+                             "dual")
+pbo_no_ir <- no_resistance_coverage(draws$basis_use_pbo, "pbo_east",
+                                    "pbo_west", use_shares$pbo)
+dual_no_ir <- no_resistance_coverage(draws$basis_use_dual_ai, "dual", "dual",
+                                     use_shares$dual_ai)
+coverage_total <- coverage_pyrethroid + coverage_pbo + coverage_dual
+break_even_differences <- hut_draw_differences(draws$basis_2000,
+                                               use_shares$par_2000)
+panel_data <- list(
+  a = tibble(year = years_plot, pyrethroid_use = draws$use_weight,
+             pbo_use = draws$use_weight_pbo,
+             dual_ai_use = draws$use_weight_dual_ai) %>%
+    mutate(
+      pyrethroid = colMeans(coverage_pyrethroid),
+      pbo = colMeans(coverage_pbo),
+      dual_ai = colMeans(coverage_dual),
+      pbo_no_ir = pbo_no_ir,
+      dual_ai_no_ir = dual_no_ir,
+      no_ir = pyrethroid_use + pbo_no_ir + dual_ai_no_ir,
+      mean = pyrethroid + pbo + dual_ai
+    ) %>%
+    bind_cols(select(posterior_summary(coverage_total), lower, upper)),
+  c = posterior_summary(curve_draws(draws$basis_2000,
+                                    use_shares$par_2000)) %>%
+    mutate(threshold = colMeans(curve_draws(draws$basis_2000,
+                                            use_shares$par_2000,
+                                            "threshold"))) %>%
+    # the break-even's interval: the effectiveness line minus the upper and
+    # lower quantiles of d over the hut-model draws, the upper line from the
+    # lower quantile
+    mutate(threshold_band_lo = mean - apply(break_even_differences, 2,
+                                            quantile, 1 - (1 - interval) / 2),
+           threshold_band_hi = mean - apply(break_even_differences, 2,
+                                            quantile, (1 - interval) / 2))
 )
 
-# split into past and future, both including the latest year of data so there is
-# no break in lines or ribbons
-panel_a_data_past <- panel_a_data %>%
-  filter(
-    year <= latest_nets
-  )
+# check: the mean of d over the hut-model draws is the effectiveness line
+# minus the break-even's
+stopifnot(max(abs(colMeans(break_even_differences) -
+                    (panel_data$c$mean - panel_data$c$threshold))) < 1e-9)
 
-panel_a_data_future <- panel_a_data %>%
-  filter(
-    year >= latest_nets
-  )
-
-panel_a <- ggplot(
-  mapping = aes(
-    x = year,
-    y = mean,
-    ymin = lower,
-    ymax = upper
-  )
-) +
-  scale_y_continuous(
-    labels = scales::percent,
-    limits = c(0, 1),
-    name = "LLIN effectiveness"
-  ) +
-  # past data
-  geom_ribbon(
-    data = panel_a_data_past,
-    fill = "#56B1F7"
-  ) +
-  geom_line(
-    data = panel_a_data_past,
-    colour = grey(0.2),
-    # linewidth = 0.8
-  ) + 
-  # future projections; 1/3 of the alpha and dashed lines
-  geom_ribbon(
-    data = panel_a_data_future,
-    fill = "#56B1F7",
-    alpha = 0.5,
-    linetype = 3
-  ) +
-  geom_line(
-    data = panel_a_data_future,
-    colour = grey(0.2),
-    alpha = 0.5,
-    linetype = 3,
-    # linewidth = 0.8
-  ) + 
-  # vertical dividing line for past and future
-  geom_vline(
-    xintercept = latest_nets,
-    color = grey(0.6),
-    linetype = 2
-  ) +
-  xlab("") +
-  theme_minimal()
+# The maps (R/cost_effective_maps.R): each cell's class of the more
+# cost-effective net in 2025, from its region's curves at its band. The maps:
+# marginal over the hut-model posterior (variant "_draws"), and pinned at its
+# quantiles ("_pinned_lo", "_pinned_hi")
+cells <- map_cells(draws, region_shares$east)
+map_variants <- c(marginal = "_draws", pinned_lo = "_pinned_lo",
+                  pinned_hi = "_pinned_hi")
+map_classes <- lapply(map_variants, function(variant) {
+  cell_classes(cells, curve_points[[paste0("east", variant)]],
+               curve_points[[paste0("west", variant)]])
+})
 
 
-# B) Declining impact of net distribution
-# plot the 'no resistance' line in the second plot
-# add ribbon of uncertainty on Tas'
+# numbers for the text --------------------------------------------------------
 
-# all data
-panel_b_data <- tibble(
-  year = years_plot,
-  mean = net_impact_epi_impact_mean$sum,
-  upper = net_distribution_impact_cis[1, ],
-  lower = net_distribution_impact_cis[2, ],
-  mean_no_ir = net_impact_no_ir$sum  
-)
+# percentages: a mean with its credible interval
+with_interval <- function(mean, lower, upper) {
+  sprintf("%.1f [%.1f, %.1f]", 100 * mean, 100 * lower, 100 * upper)
+}
 
-# split into past and future, both including the latest year of data so there is
-# no break in lines or ribbons
-panel_b_data_past <- panel_b_data %>%
-  filter(
-    year <= latest_nets
-  )
-
-panel_b_data_future <- panel_b_data %>%
-  filter(
-    year >= latest_nets
-  )
-
-panel_b_final <- panel_b_data %>%
-  filter(
-    year == max(year)
-  )
-
-panel_b <- ggplot(
-  mapping = aes(
-    x = year,
-    y = mean,
-    ymin = lower,
-    ymax = upper
-  )
-) +
-  scale_y_continuous(
-    labels = scales::percent,
-    limits = c(0, 0.6),
-    name = "Impact of LLIN distribution"
-  ) +
-  # vertical dividing line for past and future
-  geom_vline(
-    xintercept = latest_nets,
-    color = grey(0.6),
-    linetype = 2
-  ) +
-  # net impact with no IR, past then future
-  geom_line(
-    data = panel_b_data_past,
-    aes(
-      y = mean_no_ir
-    ),
-    colour = grey(0.5),
-    # linewidth = 0.8
-  ) +
-  # net impact with no IR, past then future
-  geom_line(
-    data = panel_b_data_future,
-    aes(
-      y = mean_no_ir
-    ),
-    colour = grey(0.5),
-    # linewidth = 0.8,
-    linetype = 3
-  ) +
-  # past data
-  geom_ribbon(
-    data = panel_b_data_past,
-    fill = "#56B1F7"
-  ) +
-  geom_line(
-    data = panel_b_data_past,
-    colour = grey(0.2),
-    # linewidth = 0.8
-  ) + 
-  # future projections; 1/3 of the alpha and dashed lines
-  geom_ribbon(
-    data = panel_b_data_future,
-    fill = "#56B1F7",
-    alpha = 0.5,
-    linetype = 3
-  ) +
-  geom_line(
-    data = panel_b_data_future,
-    colour = grey(0.2),
-    alpha = 0.5,
-    linetype = 3,
-    # linewidth = 0.8
-  ) + 
-  xlab("") +
-  theme_minimal()
-
-# C) Spatial variation in effectiveness: plot quantiles of LLIN effectiveness
-# (2025) on a map
-
-bands_mask <- terra::mask(bands, pf_water_mask)
-
-# grey background for Africa
-africa_bg <- geom_sf(data = borders,
-                     linewidth = 0,
-                     fill = grey(0.75))
-
-border_col <- grey(0.4)
-
-band_pal <- colorRampPalette(
-  rev(RColorBrewer::brewer.pal(9, "RdPu"))
-)
-band_cols <- band_pal(5)[2:4]
-
-panel_c <- ggplot() +
-  africa_bg +
-  geom_spatraster(
-    data = bands_mask,
-  ) +
-  geom_sf(data = borders,
-          col = border_col,
-          linewidth = 0.1,
-          fill = "transparent") +
-  scale_fill_manual(
-    values = c(
-      lowest = band_cols[3],
-      medium = band_cols[2],
-      highest = band_cols[1]
-    ),
-    na.translate = FALSE,
-    # note we arre using element_markdown() for legend titles so need this html
-    # linebreak version
-    name = "LLIN effectiveness<br>(2025)",
-    na.value = "transparent"
-  ) +
-  theme_ir_maps() +
-  theme(
-    strip.text.x = element_text(hjust = 0),
-    plot.margin = unit(rep(0, 4), "cm"),
-    legend.position = "inside",
-    legend.position.inside = c(0.05, 0.25),
-    legend.key.height = rel(0.8),
-    legend.key.width = rel(0.8),
-    legend.text.position = "left",
-    legend.ticks = element_blank(),
-    legend.title = element_markdown(size = rel(0.8),
-                                    hjust = 1)
-  )
-
-# This displays the continent in classes of LLIN effectiveness, with the third
-# of the population at risk with the highest LLIN effectiveness (>25%
-# susceptibility), the third with the lowest LLIN effectiveness (>25%
-# susceptibility)
-
-
-
-
-
-# panel D should show effectiveness in these bands, in these colours, like panel
-# A
-
-
-panel_d_data <- tibble(
-  year = years_plot,
-  mean_highest = average_epi_impact_mean_highest$sum,
-  upper_highest = individual_net_impact_cis_highest[1, ],
-  lower_highest = individual_net_impact_cis_highest[2, ],
-  mean_medium = average_epi_impact_mean_medium$sum,
-  upper_medium = individual_net_impact_cis_medium[1, ],
-  lower_medium = individual_net_impact_cis_medium[2, ],
-  mean_lowest = average_epi_impact_mean_lowest$sum,
-  upper_lowest = individual_net_impact_cis_lowest[1, ],
-  lower_lowest = individual_net_impact_cis_lowest[2, ],
-) %>%
-  pivot_longer(
-    cols = starts_with(c("mean", "upper", "lower")),
-    names_pattern = "(.*)_(.*)",
-    names_to = c("statistic", "band"),
-    values_to = "effectiveness"
-  ) %>%
-  pivot_wider(
-    names_from = statistic,
-    values_from = effectiveness
-  ) %>%
+cat(sprintf(paste0("\nAfrica-wide effective coverage (%% of the population at",
+                   " risk, as panel A; posterior mean [%.0f%% credible",
+                   " interval]):\n"), 100 * interval))
+panel_data$a %>%
+  filter(year %in% c(2017, 2024)) %>%
+  mutate(lost = no_ir - mean) %>%
+  rowwise() %>%
   mutate(
-    band = factor(band,
-                  levels = c("highest",
-                             "medium",
-                             "lowest"))
-  )
+    text = paste0(
+      year, ": pyrethroid-only ", sprintf("%.1f", 100 * pyrethroid),
+      ", PBO ", sprintf("%.1f", 100 * pbo),
+      ", dual-AI ", sprintf("%.1f", 100 * dual_ai),
+      "\n  total ", with_interval(mean, lower, upper),
+      "\n  no resistance ", sprintf("%.1f", 100 * no_ir),
+      " (PBO ", sprintf("%.1f", 100 * pbo_no_ir),
+      ", dual-AI ", sprintf("%.1f", 100 * dual_ai_no_ir), ")",
+      "\n  lost to resistance (percentage points) ",
+      with_interval(lost, no_ir - upper, no_ir - lower),
+      "\n  lost to resistance (% of no resistance) ",
+      with_interval(lost / no_ir, 1 - upper / no_ir, 1 - lower / no_ir)
+    )
+  ) %>%
+  pull(text) %>%
+  cat(sep = "\n")
 
-# split into past and future, both including the latest year of data so there is
-# no break in lines or ribbons
-panel_d_data_past <- panel_d_data %>%
-  filter(
-    year <= latest_nets
-  )
+cat("\nEffectiveness of a pyrethroid-only LLIN, weighted by the population at",
+    "risk in 2000 (%, panel C):\n")
+panel_data$c %>%
+  filter(year %in% c(2017, 2024, 2030)) %>%
+  mutate(text = paste0(year, ": ", with_interval(mean, lower, upper))) %>%
+  pull(text) %>%
+  cat(sep = "\n")
+cat(sprintf(paste0("The break-even, weighted likewise (%%, panel C;",
+                   " posterior mean [%.0f%% credible interval over the",
+                   " hut-trial model]):\n"),
+            100 * interval))
+panel_data$c %>%
+  filter(year %in% c(2017, 2024, 2030)) %>%
+  mutate(text = paste0(year, ": ", with_interval(threshold, threshold_band_lo,
+                                                 threshold_band_hi))) %>%
+  pull(text) %>%
+  cat(sep = "\n")
 
-panel_d_data_future <- panel_d_data %>%
-  filter(
-    year >= latest_nets
-  )
+cat("\nShares of net use in 2024, Africa-wide (% of the people using a net,",
+    "conventional ITNs counting 0.25):\n")
+cat(sprintf("%s %.1f", names(region_shares$use_shares_2024),
+            100 * region_shares$use_shares_2024), sep = "\n")
 
-panel_d <- ggplot(
-  mapping = aes(
-    x = year,
-    y = mean,
-    ymin = lower,
-    ymax = upper,
-    fill = band
-  )
-) +
-  scale_y_continuous(
-    labels = scales::percent,
-    limits = c(0, 1),
-    name = "LLIN effectiveness"
-  ) +
-  scale_fill_manual(
-    values = c(
-      lowest = band_cols[3],
-      medium = band_cols[2],
-      highest = band_cols[1]
-    ),
-    guide = "none",
-    na.translate = FALSE,
-    name = "LLIN effectiveness",
-    na.value = "transparent",
-  ) +
-  # past data
-  geom_ribbon(
-    data = panel_d_data_past,
-  ) +
-  geom_line(
-    data = panel_d_data_past,
-    colour = grey(0.2)
-  ) + 
-  # future projections; 1/3 of the alpha and dashed lines
-  geom_ribbon(
-    data = panel_d_data_future,
-    alpha = 0.5,
-    linetype = 3
-  ) +
-  geom_line(
-    data = panel_d_data_future,
-    colour = grey(0.2),
-    alpha = 0.5,
-    linetype = 3
-  ) + 
-  # vertical dividing line for past and future
-  geom_vline(
-    xintercept = latest_nets,
-    color = grey(0.6),
-    linetype = 2
-  ) +
-  xlab("") +
-  theme_minimal()
+cat(sprintf(paste0("\nDelivery cost per net D: %.2f USD (low %.2f, high",
+                   " %.2f); break-even effectiveness e*(D): %.4f\n"),
+            delivery, delivery_costs[["low"]], delivery_costs[["high"]],
+            break_even))
 
-plots_all <- panel_a +
-  panel_b +
-  panel_c +
-  panel_d +
-  plot_layout(
-    ncol = 2,
-    nrow = 2,
-    widths = rep(1, 4)
+# the classes' shares of the population at risk in 2025 within the limits of
+# transmission, on each map; written for the tornado's check of its baseline
+# (R/fig_epi_impact_supplement.R tornado)
+class_shares <- class_shares_table(cells, map_classes)
+write_step(class_shares, "class_shares.csv", "fig5", epi_dir("outputs"))
+cat(sprintf(paste0("\nClasses of the maps, at posterior probability %.2f",
+                   " and %.2f (share: %% of the population at risk in 2025,",
+                   " within the limits of transmission):\n"),
+            confidence, probable))
+class_shares %>%
+  mutate(text = sprintf("%s, %s: share %.1f", map, class, 100 * share)) %>%
+  pull(text) %>%
+  cat(sep = "\n")
+
+
+# the panels ------------------------------------------------------------------
+
+# Effectiveness over time (C)
+effectiveness_panel <- function(y_limits = c(0.5, 1)) {
+  # split into past and future, both including the latest year of data so there
+  # is no break in lines or ribbons
+  past <- filter(panel_data$c, year <= latest_nets)
+  future <- filter(panel_data$c, year >= latest_nets)
+  # layers(data, ...) drawn for the past, then for the future at half the alpha
+  past_and_future <- function(layers) {
+    c(layers(past), layers(future, alpha = 0.5))
+  }
+
+  ggplot(
+    mapping = aes(
+      x = year,
+      y = mean,
+      ymin = lower,
+      ymax = upper
+    )
   ) +
-  plot_annotation(
-    tag_levels = "A"
-  )
+    scale_y_continuous(
+      labels = scales::percent,
+      breaks = seq(y_limits[1], y_limits[2], by = 0.1),
+      name = "Pyrethroid-only\neffectiveness"
+    ) +
+    # zoomed, without dropping the ribbon where it goes outside
+    coord_cartesian(
+      ylim = y_limits
+    ) +
+    # vertical dividing line for past and future, light grey and solid,
+    # unlike the break-even line
+    geom_vline(
+      xintercept = latest_nets,
+      colour = grey(0.85)
+    ) +
+    # the effectiveness; the future's line solid, as dotted lines are
+    # counterfactuals
+    past_and_future(function(data, ...) {
+      list(geom_ribbon(data = data, fill = "#56B1F7", ...),
+           geom_line(data = data, colour = grey(0.2), ...))
+    }) +
+    # the break-even e*(D) e_d(k) at the central delivery cost, over the same
+    # population: above it, pyrethroid-only nets give more effective coverage
+    # than dual-AI nets for the same budget
+    past_and_future(function(data, ...) {
+      list(geom_line(data = data, aes(y = threshold),
+                     colour = grey(0.4), linetype = 2, ...))
+    }) +
+    # its 95% interval over the hut-model draws, dotted as the ratio panel's
+    # band-edge drop lines
+    lapply(c("threshold_band_lo", "threshold_band_hi"), function(column) {
+      past_and_future(function(data, ...) {
+        list(geom_line(data = data, aes(y = .data[[column]]),
+                       colour = grey(0.4), linetype = 3, linewidth = 0.3, ...))
+      })
+    }) +
+    # which nets are more cost-effective on either side of the line, in the
+    # space the effectiveness leaves clear: at the top, ending left of the
+    # line between past and future, above it; bottom left below it
+    annotate(
+      "text",
+      x = c(latest_nets - 0.5, min(years_plot)),
+      y = y_limits[c(2, 1)],
+      label = c("Pyrethroid-only more\ncost-effective",
+                "Dual-AI\nmore cost-effective"),
+      hjust = c(1, 0),
+      vjust = c(1, 0),
+      size = 2.6,
+      lineheight = 0.9,
+      colour = grey(0.4)
+    ) +
+    xlab("") +
+    axis_theme
+}
+
+
+# Effective coverage by net type (A): stacked areas of dual-AI, PBO, then
+# pyrethroid-only nets, at their posterior means, and the line of the
+# counterfactual without resistance above. The gap between the line and the
+# top of the stack is the coverage lost to resistance
+
+net_type_labels <- c(pyrethroid = "Pyrethroid-only",
+                     pbo = "PBO",
+                     dual_ai = "Dual-AI")
+# pyrethroid-only nets blue, dual-AI nets maroon (as the maps' classes,
+# R/net_effectiveness.R), and PBO nets violet, at the lightness halfway between
+# them (L* 54). None is close to the insecticide colours of the other figures
+# (insecticide_colours(), R/functions.R)
+net_type_cols <- c(pyrethroid = pyrethroid_colour,
+                   pbo = "#8279BE",
+                   dual_ai = dual_ai_colour)
+
+# panel A
+coverage_panel <- function(y_max = 0.55) {
+  # the years of net use data only
+  panel_a_data <- panel_data$a %>%
+    filter(
+      year <= latest_nets
+    )
+
+  # the bands of the stack, from the bottom
+  panel_a_stack <- panel_a_data %>%
+    select(year, dual_ai, pbo, pyrethroid) %>%
+    pivot_longer(
+      cols = -year,
+      names_to = "type",
+      values_to = "coverage"
+    ) %>%
+    mutate(
+      type = factor(type,
+                    levels = c("dual_ai", "pbo", "pyrethroid"))
+    ) %>%
+    arrange(year, type) %>%
+    group_by(year) %>%
+    mutate(
+      top = cumsum(coverage),
+      bottom = top - coverage
+    ) %>%
+    ungroup()
+  panel_a_no_ir <- panel_a_data %>%
+    transmute(year, dual_ai = dual_ai_no_ir,
+              pbo = dual_ai_no_ir + pbo_no_ir,
+              dual_ai_use, pbo_use) %>%
+    pivot_longer(c(dual_ai, pbo), names_to = "type", values_to = "top") %>%
+    filter(if_else(type == "pbo", pbo_use, dual_ai_use) > 0)
+
+  panel_a <- ggplot(
+    mapping = aes(
+      x = year
+    )
+  ) +
+    scale_x_continuous(
+      breaks = c(2000, 2010, 2020)
+    ) +
+    scale_y_continuous(
+      labels = scales::percent,
+      limits = c(0, y_max),
+      breaks = seq(0, y_max, by = 0.2),
+      name = "Effective coverage"
+    ) +
+    scale_fill_manual(
+      values = net_type_cols,
+      labels = net_type_labels,
+      breaks = c("pyrethroid", "pbo", "dual_ai"),
+      name = NULL
+    ) +
+    # the stack
+    geom_ribbon(
+      data = panel_a_stack,
+      aes(
+        ymin = bottom,
+        ymax = top,
+        fill = type
+      )
+    ) +
+    # the counterfactual without resistance, dotted: the tops of the dual-AI
+    # and PBO bands without resistance (where those nets are in use), and the
+    # total for all nets
+    geom_line(
+      data = panel_a_no_ir,
+      aes(
+        y = top,
+        group = type,
+        colour = "No resistance"
+      ),
+      linetype = 3
+    ) +
+    geom_line(
+      data = panel_a_data,
+      aes(
+        y = no_ir,
+        colour = "No resistance"
+      ),
+      linetype = 3
+    ) +
+    scale_colour_manual(
+      values = c("No resistance" = "black"),
+      name = NULL
+    ) +
+    xlab("") +
+    axis_theme +
+    theme(
+      legend.position = "inside",
+      legend.position.inside = c(0.02, 0.98),
+      legend.justification = c(0, 1),
+      legend.key.size = unit(0.3, "cm"),
+      legend.text = element_text(size = rel(0.7)),
+      legend.spacing.y = unit(0, "cm"),
+      legend.margin = margin(0, 0, 0, 0)
+    ) +
+    guides(
+      colour = guide_legend(order = 1),
+      fill = guide_legend(order = 2)
+    )
+
+  panel_a
+}
+
+# the two-map figure (the supplement's): the two maps with the hut model
+# pinned side by side (A at the lower quantile, B at the upper), the maps'
+# legend in the Atlantic of map A (pinned_legend_inset(),
+# R/cost_effective_maps.R)
+epi_impact_pinned_figure <- function() {
+  cost_effective_panel(cells, map_classes$pinned_lo) +
+    pinned_legend_inset() +
+    cost_effective_panel(cells, map_classes$pinned_hi) +
+    plot_layout(
+      design = "#AB",
+      widths = unit(c(0.3, pinned_map_width, pinned_map_width), "in")
+    ) +
+    plot_annotation(
+      tag_levels = "A"
+    )
+}
+
+# the single-map figure: three panels above, each 3.5 by 2.7: coverage (A, its
+# y axis to 50%), the ratio with its posterior mean (B) and effectiveness over
+# time (C, from 50 to 100%, with the break-even's 95% interval); and the map
+# marginal over the hut-model posterior (D) below, 10.5 by 10.5, its legend in
+# the Atlantic, scaled with the map (its text 1.5 times as large)
+epi_impact_figure <- function() {
+  coverage_panel(y_max = 0.5) +
+    ratio_panel(fig5_dir) +
+    effectiveness_panel() +
+    cost_effective_panel(cells, map_classes$marginal) +
+    inset_element(cost_effective_legend(text_scale = 1.5), left = -0.085,
+                  bottom = 0.14, right = 0.275, top = 0.405,
+                  align_to = "panel", ignore_tag = TRUE) +
+    plot_layout(
+      design = "ABC\nDDD",
+      heights = c(2.7, 10.5)
+    ) +
+    plot_annotation(
+      tag_levels = "A"
+    )
+}
 
 ggsave(
   filename = "figures/epi_impact.png",
-  plot = plots_all,
+  plot = epi_impact_figure(),
   bg = "white",
-  width = 7,
-  height = 6,
-  scale = 1,
-  dpi = 300
+  width = 10.5,
+  height = 13.2,
+  scale = 0.75,
+  dpi = 400
 )
-
-
-# # maybe plot the killing effects from Nash & Sherrard-Smith
-# 
-# # - Nash/Sherrard-Smith killing effect estimates.
-# 
-# # load in and prepare curves from Nash/Sherard-Smith, given in supp to Sherard
-# # Smith paper: https://doi.org/10.1038/s41467-022-30700-1
-# ss_est <- read_excel("data/raw/41467_2022_30700_MOESM3_ESM.xlsx",
-#                      sheet = 4,
-#                      range = "A15:Y117") %>%
-#   # get required columns
-#   select(
-#     resistance = "Pyrethroid resistance approximated from susceptibility bioassay",
-#     kill_logistic = "dN0_1",  # logistic model
-#     kill_log_logistic = "dN0_4" # log-logistic model
-#   ) %>%
-#   # remove empty row
-#   slice(
-#     -1
-#   ) %>%
-#   # split apart by model type
-#   pivot_longer(
-#     cols = starts_with("kill"),
-#     names_to = "model",
-#     values_to = "kill",
-#     names_prefix = "kill_"
-#   ) %>%
-#   group_by(
-#     model
-#   ) %>%
-#   mutate(
-#     susceptibility = 1 - resistance,
-#     relative_killing_effect = kill / max(kill)
-#   )
-# 
-# # # plot to check against paper figures
-# # ss_est %>%
-# #   ggplot(
-# #     aes(
-# #       x = resistance,
-# #       y = kill
-# #     )
-# #   ) +
-# #   facet_wrap(~model) +
-# #   geom_line() +
-# #   coord_cartesian(ylim = c(0, 1)) +
-# #   theme_minimal()
-# 
-# ss_est_logistic <- ss_est %>%
-#   filter(model == "logistic")
-# 
-# ss_est_log_logistic <- ss_est %>%
-#   filter(model == "log_logistic")
-# 
-# # produce interpolating functions to get the relative killing effect
-# killing_function_logistic <- splinefun(
-#   x = ss_est_logistic$susceptibility,
-#   y = ss_est_logistic$relative_killing_effect
-# )
-# 
-# killing_function_log_logistic <- splinefun(
-#   x = ss_est_log_logistic$susceptibility,
-#   y = ss_est_log_logistic$relative_killing_effect
-# )
-# 
-# # check the interpolators behave appropriately
-# stopifnot(
-#   identical(
-#     killing_function_logistic(ss_est_logistic$susceptibility),
-#     ss_est_logistic$relative_killing_effect
-#   )
-# )
-# 
-# stopifnot(
-#   identical(
-#     killing_function_log_logistic(ss_est_log_logistic$susceptibility),
-#     ss_est_log_logistic$relative_killing_effect
-#   )
-# )
-# 
-# 
-# # make a cube of the killing effect of ITNs, over time and space
-# relative_killing_logistic <- terra::app(ir, killing_function_logistic)
-# names(relative_killing_logistic) <- names(ir)
-# 
-# relative_killing_log_logistic <- terra::app(ir, killing_function_log_logistic)
-# names(relative_killing_log_logistic) <- names(ir)
-# 
-# 
-# # average the killing effect and epi impact of nets over the nets in use
-# average_killing_logistic <- global(
-#   x = relative_killing_logistic * net_weights,
-#   fun = "sum",
-#   na.rm = TRUE
-# )
-# 
-# average_killing_log_logistic <- global(
-#   x = relative_killing_log_logistic * net_weights,
-#   fun = "sum",
-#   na.rm = TRUE
-# )
-# 
-# # apply the impact of IR and recalculate average
-# net_impact_killing_logistic <- global(
-#   x = nets * relative_killing_logistic * infection_weights,
-#   fun = "sum",
-#   na.rm = TRUE
-# )
-# 
-# net_impact_killing_log_logistic <- global(
-#   x = nets * relative_killing_log_logistic * infection_weights,
-#   fun = "sum",
-#   na.rm = TRUE
-# )
-# 
-# 
-# par(mfrow = c(1, 2),
-#     mar = c(2, 5, 3, 2))
-# 
-# # Effectiveness\n of single-AI nets
-# no_change <- rep(1, length(years_plot))
-# # impact of each net
-# plot(no_change ~ years_plot,
-#      type = "l",
-#      col = grey(0.3),
-#      lwd = 2,
-#      xlab = "",
-#      ylab = "Relative effectiveness",
-#      ylim = c(0, 1))
-# lines(average_killing_logistic$sum ~ years_plot,
-#       col = "red",
-#       lwd = 2)
-# lines(average_killing_log_logistic$sum ~ years_plot,
-#       col = "red",
-#       lty = 2,
-#       lwd = 2)
-# lines(average_epi_impact$sum ~ years_plot,
-#       col = "blue",
-#       lwd = 2)
-# abline(v = latest_nets, lty = 2)
-# # directly label these
-# 
-# plot(net_impact_no_ir$sum ~ years_plot,
-#      type = "l",
-#      lwd = 2,
-#      col = grey(0.3),
-#      ylab = "Relative impact",
-#      xlab = "",
-#      ylim = c(0, 1))
-# lines(net_impact_epi_impact$sum ~ years_plot,
-#       col = "blue",
-#       lwd = 2)
-# abline(v = latest_nets, lty = 2)
-# title(main = "Impact of\nnet distribution")
-# 
-# df_plot <- tibble(
-#   year = years_plot,
-#   `impact_direct/no resistance` = 1,
-#   `impact_direct/vector killing (logistic)` = average_killing_logistic$sum,
-#   `impact_direct/vector killing (log-logistic)` = average_killing_log_logistic$sum,
-#   `impact_direct/transmission reduction` = average_epi_impact$sum,
-#   `impact_overall/no resistance` = net_impact_no_ir$sum,
-#   `impact_overall/transmission reduction` = net_impact_epi_impact$sum
-# ) %>%
-#   pivot_longer(
-#     cols = starts_with("impact"),
-#     names_to = c("scale", "impact_type"),
-#     names_pattern = "impact_(.*)/(.*)",
-#     values_to = "impact",
-#     # names_prefix = "impact_"
-#   )
-# 
-# plot_direct <- df_plot %>%
-#   filter(
-#     scale == "direct"
-#   ) %>%
-#   mutate(
-#     phase = case_when(
-#       year > latest_nets ~ "future",
-#       .default = "past"
-#     )
-#   ) %>%
-#   ggplot(
-#     aes(
-#       x = year,
-#       y = impact,
-#       colour = impact_type,
-#       linetype = phase
-#     )
-#   ) +
-#   geom_vline(
-#     aes(
-#       xintercept = latest_nets
-#     ),
-#     col = grey(0.6),
-#     linetype = 2
-#   ) +
-#   geom_line(
-#     linewidth = 0.8
-#   ) +
-#   scale_y_continuous(
-#     labels = scales::percent,
-#     limits = c(0, 1)
-#   ) +
-#   scale_colour_manual(
-#     values = c(
-#       "transmission reduction" = "blue",
-#       "vector killing (log-logistic)" = "coral",
-#       "vector killing (logistic)" = "coral3",
-#       "no resistance" = grey(0.4)
-#     )
-#   ) +
-#   scale_linetype_manual(
-#     values = c(
-#       "past" = 1,
-#       "future" = 3
-#     ),
-#     guide = "none"
-#   ) +
-#   ylab(
-#     "Effectiveness"
-#   ) +
-#   xlab(
-#     ""
-#   ) +
-#   theme_minimal() +
-#   theme(
-#     legend.title = element_blank(),
-#     # legend.position = "bottom"
-#   )
-# 
-# plot_direct
+ggsave(
+  filename = file.path(epi_dir("figures"), "epi_impact_pinned.png"),
+  plot = epi_impact_pinned_figure(),
+  bg = "white",
+  width = 12.56,
+  height = 6.983,
+  scale = 0.75,
+  dpi = 400
+)

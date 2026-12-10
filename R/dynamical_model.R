@@ -755,8 +755,8 @@ build_dynamical_model <- function(train_df,
   # likelihood
   population_mortality_vec <- mortality(train_df)
   rho <- terms$rho_types[train_df$type_id]
-  distribution(train_df$died) <- betabinomial_p_rho(
-    N = train_df$mosquito_number,
+  distribution(train_df$died) <- beta_binomial_icc(
+    size = train_df$mosquito_number,
     p = population_mortality_vec,
     rho = rho)
 
