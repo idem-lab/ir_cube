@@ -72,6 +72,7 @@ Rscript R/full_fit_maps_at_assays.R              # full-data fit's maps at every
 Rscript R/validation_level.R                     # main figure, level panels A-C, per insecticide, and the n*_CV table
 Rscript R/validation_change.R                    # main figure, change panels D-E (pairs of bioassays)
 Rscript R/fig_variance_explained.R               # the bar figures
+Rscript R/in_sample_calibration.R               # in-sample coverage, for the next figure (after R/two_stage_maps.R)
 Rscript R/fig_predictive_validation.R            # figures and the table
 ```
 
