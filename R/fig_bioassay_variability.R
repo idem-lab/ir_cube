@@ -1,23 +1,28 @@
-# Figure of the variability between replicate bioassays at the six most
-# sampled pixel-years of the LLIN pyrethroids, against the 95% sampling
-# intervals at 100 mosquitoes: beta-binomial at the type's overdispersion rho,
-# and binomial (as if the mosquitoes were independent).
+# Figure of the variability between replicate bioassays within single
+# pixel-years, against the 95% sampling intervals at 100 mosquitoes:
+# beta-binomial at the type's overdispersion rho between bioassays of one
+# study, and binomial (as if the mosquitoes were independent).
 #
 #   Rscript R/fig_bioassay_variability.R
 #
 # Reads rho from outputs/bioassay_rho_hierarchical.csv, so run after
 # R/fig_illustrate_bioassay_variability.R, which fits it.
 #
-# Multiple discriminating concentration bioassay results at single locations
-# (5 km pixels) and years, as an example of the inherent variability in this
-# type of data. Dark grey horizontal lines give the (sample size weighted) mean
-# of the bioassay mortality, the grey bands the 95% sampling intervals with
-# this mean and 100 mosquitoes at the type's rho, and the dashed lines the
-# same intervals if the mosquitoes were independent (binomial).
+# The bioassays are all from one study, the WHO-coordinated multi-country
+# study of the implications of insecticide resistance (IIR; Cook et al. 2018),
+# whose cluster-level results and GPS coordinates IR Mapper holds. For each
+# country we show the two pixel-years (5 km pixels) with at least three of its
+# bioassays whose mean mortality is closest to 50%, the second at least 20 km
+# from the first, so the panels show places with resistance. Dark grey
+# horizontal lines give the (sample size weighted) mean of the bioassay
+# mortality, the grey bands the 95% sampling intervals with this mean and 100
+# mosquitoes at the type's rho, and the dashed lines the same intervals if the
+# mosquitoes were independent (binomial).
 
 source("R/packages.R")
 source("R/functions.R")
 source("R/bioassay_subset.R")
+source("R/bioassay_prep_functions.R")
 
 mask <- rast("data/clean/raster_mask.tif")
 df <- subset_modelled_bioassays(
@@ -39,30 +44,66 @@ colours_plot <- setNames(
   colour_types[match(insecticides_plot_small, insecticides_plot)],
   insecticides_plot_small)
 
-# the six pixel-year-types with the most bioassays, labelled by their site
-# (the most common site name among their records) and country, and year; and
-# by the insecticide only if they are not all the same one
-most_sampled <- df %>%
-  filter(insecticide_type %in% insecticides_plot_small) %>%
-  group_by(cell, year, insecticide_type) %>%
+# the IIR study's bioassays of the LLIN pyrethroids
+iir <- df %>%
+  filter(insecticide_type %in% insecticides_plot_small,
+         database == "IR Mapper extracts",
+         startsWith(citation, "Cook J, Tomlinson S, Kleinschmidt I"))
+
+# its pixel-year-types with at least three bioassays, with their mean
+# mortality and location
+groups <- iir %>%
+  group_by(country_name, cell, year, insecticide_type) %>%
   summarise(
     count = n(),
+    mean_mortality = mean(mortality_adjusted),
+    latitude = mean(latitude),
+    longitude = mean(longitude),
     site = names(which.max(table(site))),
-    country_name = names(which.max(table(country_name))),
     .groups = "drop"
   ) %>%
-  arrange(desc(count)) %>%
-  slice(1:6)
-one_type <- n_distinct(most_sampled$insecticide_type) == 1
-most_sampled <- most_sampled %>%
-  mutate(
-    label = sprintf("%s\n%s\n%i%s", site, country_name, year,
-                    if (one_type) "" else paste0("\n", insecticide_type))
-  )
+  filter(count >= 3)
 
-df_most_sampled <- most_sampled %>%
+# for each country, the pixel-year whose mean mortality is closest to 50%,
+# then the next closest in a pixel at least 20 km from it
+min_km <- 20
+panels <- groups %>%
+  arrange(country_name, abs(mean_mortality - 50)) %>%
+  group_by(country_name) %>%
+  group_modify(function(x, key) {
+    others <- x[-1, ] %>%
+      filter(km_between(longitude, latitude, x$longitude[1],
+                        x$latitude[1]) >= min_km)
+    bind_rows(x[1, ], head(others, 1))
+  }) %>%
+  ungroup()
+
+# each panel is labelled by the town or district of its sites (the place names
+# MTM and Vector Atlas give for records at the same coordinates), its country
+# and its year, and by the insecticide only if they are not all the same one
+places <- c(Banigb = "Ifangni", Idena = "K\u00e9tou", LAI = "Garoua",
+            akiriamasi = "Teso", kamwala = "Karachuonyo",
+            "site 124" = "Wad Medani")
+place_of <- function(site) {
+  unname(places[sapply(site, function(s) {
+    which(startsWith(s, names(places)))[1]
+  })])
+}
+one_type <- n_distinct(panels$insecticide_type) == 1
+panels <- panels %>%
+  mutate(place = place_of(site)) %>%
+  arrange(country_name, year) %>%
+  mutate(
+    label = sprintf("%s\n%s\n%i%s", place, country_name, year,
+                    if (one_type) "" else paste0("\n", insecticide_type)),
+    # the panels by country, then year
+    label = factor(label, unique(label))
+  )
+stopifnot(!anyNA(panels$place))
+
+df_panels <- panels %>%
   select(cell, year, insecticide_type, label) %>%
-  left_join(df, by = c("cell", "year", "insecticide_type")) %>%
+  left_join(iir, by = c("cell", "year", "insecticide_type")) %>%
   mutate(
     Susceptibility = died / mosquito_number
   )
@@ -70,7 +111,7 @@ df_most_sampled <- most_sampled %>%
 # the pooled mortality and its 95% sampling intervals at 100 mosquitoes
 interval_labels <- c(betabinomial = "95% CI",
                      binomial = "95% CI if independent")
-df_most_sampled_stats <- df_most_sampled %>%
+panel_stats <- df_panels %>%
   group_by(label, insecticide_type) %>%
   summarise(
     Susceptibility = sum(died) / sum(mosquito_number),
@@ -92,7 +133,7 @@ fill_values <- c(setNames(grey(0.9), interval_labels[["betabinomial"]]),
                  colours_plot)
 
 set.seed(1)
-df_most_sampled %>%
+df_panels %>%
   # shuffle the x axes so the points don't overlap too much
   mutate(
     x_random = sample(seq(0.2, 1.8, length.out = n()))
@@ -110,19 +151,19 @@ df_most_sampled %>%
       ymin = betabinom_lower_100,
       fill = interval_labels[["betabinomial"]]
     ),
-    data = df_most_sampled_stats
+    data = panel_stats
   ) +
   # the binomial interval as dashed lines, less prominent than the band
   geom_segment(
     aes(x = 0, xend = 2, y = binom_lower_100, yend = binom_lower_100,
         linetype = interval_labels[["binomial"]]),
-    data = df_most_sampled_stats,
+    data = panel_stats,
     colour = grey(0.4)
   ) +
   geom_segment(
     aes(x = 0, xend = 2, y = binom_upper_100, yend = binom_upper_100,
         linetype = interval_labels[["binomial"]]),
-    data = df_most_sampled_stats,
+    data = panel_stats,
     colour = grey(0.4)
   ) +
   geom_rect(
@@ -130,7 +171,7 @@ df_most_sampled %>%
       ymax = Susceptibility,
       ymin = Susceptibility
     ),
-    data = df_most_sampled_stats,
+    data = panel_stats,
     linewidth = 1,
     colour = grey(0.4)
   ) +
@@ -152,7 +193,7 @@ df_most_sampled %>%
     limits = c(0, 1)
   ) +
   scale_x_continuous(
-    limits = c(0, 2)
+    limits = c(-0.5, 2.5)
   ) +
   scale_fill_manual(
     values = fill_values,
@@ -180,6 +221,6 @@ ggsave(
   "figures/bioassay_variability.png",
   bg = "white",
   scale = 0.9,
-  width = 8,
+  width = 9,
   height = 6
 )
