@@ -1,19 +1,23 @@
-# Figure of the variability between replicate bioassays at the six most
-# sampled pixel-years of the LLIN pyrethroids, against the 95% sampling
-# intervals at 100 mosquitoes: beta-binomial at the type's overdispersion rho,
-# and binomial (as if the mosquitoes were independent).
+# Figure of the variability between replicate bioassays within single
+# pixel-years, against the 95% sampling intervals at 100 mosquitoes:
+# beta-binomial at the type's overdispersion rho between bioassays of one
+# study, and binomial (as if the mosquitoes were independent).
 #
 #   Rscript R/fig_bioassay_variability.R
 #
 # Reads rho from outputs/bioassay_rho_hierarchical.csv, so run after
 # R/fig_illustrate_bioassay_variability.R, which fits it.
 #
-# Multiple discriminating concentration bioassay results at single locations
-# (5 km pixels) and years, as an example of the inherent variability in this
-# type of data. Dark grey horizontal lines give the (sample size weighted) mean
-# of the bioassay mortality, the grey bands the 95% sampling intervals with
-# this mean and 100 mosquitoes at the type's rho, and the dashed lines the
-# same intervals if the mosquitoes were independent (binomial).
+# The bioassays are all from one study, the WHO-coordinated multi-country
+# study of the implications of insecticide resistance (IIR; Cook et al. 2018),
+# whose cluster-level results and GPS coordinates IR Mapper holds. For each
+# country we show the two pixel-years (5 km pixels) with at least three of its
+# bioassays whose mean mortality is closest to 50%, the second at least 20 km
+# from the first, so the panels show places with resistance. Dark grey
+# horizontal lines give the (sample size weighted) mean of the bioassay
+# mortality, the grey bands the 95% sampling intervals with this mean and 100
+# mosquitoes at the type's rho, and the dashed lines the same intervals if the
+# mosquitoes were independent (binomial).
 
 source("R/packages.R")
 source("R/functions.R")
@@ -39,30 +43,71 @@ colours_plot <- setNames(
   colour_types[match(insecticides_plot_small, insecticides_plot)],
   insecticides_plot_small)
 
-# the six pixel-year-types with the most bioassays, labelled by their site
-# (the most common site name among their records) and country, and year; and
-# by the insecticide only if they are not all the same one
-most_sampled <- df %>%
-  filter(insecticide_type %in% insecticides_plot_small) %>%
-  group_by(cell, year, insecticide_type) %>%
+# the IIR study's bioassays of the LLIN pyrethroids
+iir <- df %>%
+  filter(insecticide_type %in% insecticides_plot_small,
+         database == "IR Mapper extracts",
+         startsWith(citation, "Cook J, Tomlinson S, Kleinschmidt I"))
+
+# its pixel-year-types with at least three bioassays, with their mean
+# mortality and location
+groups <- iir %>%
+  group_by(country_name, cell, year, insecticide_type) %>%
   summarise(
     count = n(),
+    mean_mortality = mean(mortality_adjusted),
+    latitude = mean(latitude),
+    longitude = mean(longitude),
     site = names(which.max(table(site))),
-    country_name = names(which.max(table(country_name))),
     .groups = "drop"
   ) %>%
-  arrange(desc(count)) %>%
-  slice(1:6)
+  filter(count >= 3)
+
+# for each country, the pixel-year whose mean mortality is closest to 50%,
+# then the next closest in a pixel at least 20 km from it
+min_km <- 20
+km_apart <- function(lon, lat, lon_0, lat_0) {
+  terra::distance(cbind(lon, lat), cbind(lon_0, lat_0), lonlat = TRUE,
+                  pairwise = TRUE) / 1000
+}
+most_sampled <- groups %>%
+  arrange(country_name, abs(mean_mortality - 50)) %>%
+  group_by(country_name) %>%
+  group_modify(function(x, key) {
+    others <- x[-1, ] %>%
+      filter(cell != x$cell[1],
+             km_apart(longitude, latitude, x$longitude[1],
+                      x$latitude[1]) >= min_km)
+    bind_rows(x[1, ], head(others, 1))
+  }) %>%
+  ungroup()
+
+# each panel is labelled by the town or district of its sites (the place names
+# MTM and Vector Atlas give for records at the same coordinates), its country
+# and its year, and by the insecticide only if they are not all the same one
+places <- c(Banigb = "Ifangni", Idena = "K\u00e9tou", LAI = "Garoua",
+            akiriamasi = "Teso", kamwala = "Karachuonyo",
+            "site 124" = "Wad Medani")
+place_of <- function(site) {
+  unname(places[sapply(site, function(s) {
+    which(startsWith(s, names(places)))[1]
+  })])
+}
 one_type <- n_distinct(most_sampled$insecticide_type) == 1
 most_sampled <- most_sampled %>%
+  mutate(place = place_of(site)) %>%
+  arrange(country_name, year) %>%
   mutate(
-    label = sprintf("%s\n%s\n%i%s", site, country_name, year,
-                    if (one_type) "" else paste0("\n", insecticide_type))
+    label = sprintf("%s\n%s\n%i%s", place, country_name, year,
+                    if (one_type) "" else paste0("\n", insecticide_type)),
+    # the panels by country, then year
+    label = factor(label, unique(label))
   )
+stopifnot(!anyNA(most_sampled$place))
 
 df_most_sampled <- most_sampled %>%
   select(cell, year, insecticide_type, label) %>%
-  left_join(df, by = c("cell", "year", "insecticide_type")) %>%
+  left_join(iir, by = c("cell", "year", "insecticide_type")) %>%
   mutate(
     Susceptibility = died / mosquito_number
   )
@@ -180,6 +225,6 @@ ggsave(
   "figures/bioassay_variability.png",
   bg = "white",
   scale = 0.9,
-  width = 8,
+  width = 9,
   height = 6
 )
