@@ -63,14 +63,22 @@ rho_replicates <- function(n = n_bootstrap,
 
 # The statistic at the point estimate and over pixel-bootstrap replicates, the
 # replicate's rho draw passed as `rho` (a named vector by type; NULL at the
-# point estimate). Returns estimate, lower and upper per element, and with
-# n_star = TRUE (level statistics) n*_CV and its interval (n_star_cv())
+# point estimate). Returns estimate, lower and upper per element; the same as
+# a % of the ceiling (of_ceiling, of_ceiling_lower, of_ceiling_upper), each
+# replicate's bar over that replicate's ceiling; and with n_star = TRUE (level
+# statistics) n*_CV and its interval (n_star_cv())
 bootstrap_summary <- function(data, statistic, rho_draws, n_star = FALSE) {
   point <- statistic(data, NULL)
   replicates <- cluster_bootstrap(data, statistic, rho_draws = rho_draws)
+  replicates_of_ceiling <- 100 * replicates / replicates[, "ceiling"]
   out <- tibble(bar = names(point), estimate = unname(point),
                 lower = apply(replicates, 2, quantile, 0.025, na.rm = TRUE),
-                upper = apply(replicates, 2, quantile, 0.975, na.rm = TRUE))
+                upper = apply(replicates, 2, quantile, 0.975, na.rm = TRUE),
+                of_ceiling = unname(100 * point / point[["ceiling"]]),
+                of_ceiling_lower = apply(replicates_of_ceiling, 2, quantile,
+                                         0.025, na.rm = TRUE),
+                of_ceiling_upper = apply(replicates_of_ceiling, 2, quantile,
+                                         0.975, na.rm = TRUE))
   if (n_star) out <- bind_cols(out, n_star_cv(point, replicates))
   out
 }
