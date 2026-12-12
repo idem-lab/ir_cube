@@ -28,10 +28,18 @@ Running order of scripts:
 1. prep_bioassays.R
 1. prep_rasters.R
 1. prep_net_use_pyrethroid.R: also net use of PBO and dual-AI nets
+1. summarise_data.R: the data, and the records each processing step removes
+1. prep_faostat.R
+1. faostat_trend_model.R: tests of the linear trend in agricultural
+   insecticide use on the crop covariates
 1. calculate_ingredient_fractions.R
+1. fig_illustrate_bioassay_variability.R: the bioassay overdispersion rho per
+   insecticide, which the two-stage model and the cross-validation read
+1. fig_bioassay_variability.R
 1. fit_model_glm.R
 1. fit_model.R
 1. drop_stuck_chains.R: leaves out the full fit's stuck chains
+1. summarise_posterior.R
 1. illustrate_validation.R
 1. mtm_ir_explore.R
 1. ploidy_demo.R
@@ -39,7 +47,11 @@ Running order of scripts:
 1. two_stage_maps.R: `prepare`, `fit` 1-9, `map` for the six types not in
    LLINs and `llin_effective`, then `figures` (`doc/two_stage_plan.md`). The
    figure scripts below that show predictions read its outputs
+1. check_mode_shift.R: the second stage's one-step shift against exact refits
+1. in_sample_calibration.R: in-sample coverage, for fig_predictive_validation.R
+1. the cross-validation: `doc/cv_run_plan.md`, section 3
 1. summarise_model_fit.R
+1. fig_fit_subset.R
 1. visualise_colony_net_bioassay.R
 1. visualise_data.R
 1. fig_admin_maps.R
@@ -48,7 +60,6 @@ Running order of scripts:
 1. fig_covariate_effects.R
 1. fig_covariate_maps.R
 1. fig_data_distribution.R
-1. fig_illustrate_bioassay_variability.R
 1. fig_internal_validation.R
 1. fig_ir_maps.R
 1. fig_ir_map_2025.R
@@ -58,5 +69,34 @@ Running order of scripts:
    effectiveness curves from the hut-trial model and the transmission
    simulations. Draws from the two-stage posterior (6 h and 23 GB in one
    process; preload OpenBLAS, as for `two_stage_maps.R`)
+1. fig_epi_impact_supplement.R, after `R/run_fig5.sh`: also the stages
+   `classes_2025`, `symons_conversion` (which needs MAP's files, below) and
+   `symons`
 1. fig_temporal_preds_data.R
 1. fig_temporal_preds_net_use.R
+1. paper_statistics.R: the paper's numbers, after all of the above
+
+The scripts that report numbers for the paper also write them to
+`outputs/paper_statistics/` and `outputs/epi_impact/`, which are not
+committed.
+
+## Data and environment
+
+Not in git: `data/raw/` (the source data), and `data/clean/`, `outputs/` and
+`temporary/`, which the scripts write. Each prep script's header describes the
+source data it reads. Two need noting:
+
+- `data/raw/faostat/`: FAOSTAT's bulk downloads of pesticide use and trade,
+  as the header of `R/prep_faostat.R` describes.
+- `data/raw/map_incidence/`: the Malaria Atlas Project's files for the
+  comparison with Symons et al. (`R/symons_incidence.R`), shared privately and
+  never committed. Only the `symons_conversion` stage of
+  `R/fig_epi_impact_supplement.R` reads them.
+
+Scripts that use greta need greta 0.6 in its own R library and Python
+environment, set with `R_LIBS` and `RETICULATE_PYTHON` (`doc/cv_run_plan.md`,
+section 1). Scripts that draw from the two-stage fits (`R/two_stage_maps.R`
+and those after it that read `outputs/two_stage/maps/`) need OpenBLAS:
+`LD_PRELOAD=<path to libopenblas.so.0> OPENBLAS_NUM_THREADS=4`.
+`R/in_sample_calibration.R` and `R/fig_temporal_preds_data.R` need more than
+16 GB of memory. The image in `docker/` (`docker/README.md`) has both set up.

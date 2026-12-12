@@ -17,6 +17,10 @@
 # noise; the local bars the expected score of the mean of 1, 2 or 3
 # independent pairs at the same pixel.
 #
+# Also prints the expected % of in-sample pairs that do worse than assuming no
+# change (the last section), and writes it to
+# outputs/paper_statistics/worse_than_no_change.csv (not committed).
+#
 # Reads outputs/full_fit_maps_at_assays.csv. Writes outputs/cv_change_pairs.csv
 # (one row per target pair) and outputs/cv_change_skill.csv (the bars).
 
@@ -107,6 +111,8 @@ pair_counts <- function(p, n_all) {
          pixel_insecticides = n_distinct(paste(p$cell, p$insecticide_type)),
          pixels = n_distinct(p$cell),
          median_gap = median(p$gap),
+         gap_05 = quantile(p$gap, 0.05, names = FALSE),
+         gap_95 = quantile(p$gap, 0.95, names = FALSE),
          share_of_all_pairs = nrow(p) / n_all)
 }
 counts <- pair_counts(filter(pairs, in_sample), n_all_gaps) %>%
@@ -146,3 +152,43 @@ print(as.data.frame(change %>%
   select(panel, bar, value) %>%
   pivot_wider(names_from = bar, values_from = value)), row.names = FALSE)
 
+
+# single pairs against no change ------------------------------------------------------
+
+# The expected % of in-sample pairs whose observed change is further from the
+# true change in population mortality than zero is: where one pair does worse
+# than assuming no change. The true change is the full-data two-stage fit's
+# (the pair's two map values, p_b and p_a); each assay is drawn from the
+# noise model behind the ceiling, beta-binomial with mean the map value and
+# intraclass correlation rho-hat of its insecticide. A pair's probability is
+# exact, over the joint distribution of its two assays' counts; pairs are
+# weighted as in the bars (w_in_sample), and the interval resamples pixels at
+# rho-hat.
+worse_than_no_change <- function(p_b, p_a, n_b, n_a, rho) {
+  counts <- function(p, n) dbetabinom(0:n, n, p, rho)
+  change <- outer((0:n_b) / n_b, (0:n_a) / n_a, function(b, a) a - b)
+  truth <- p_a - p_b
+  sum(outer(counts(p_b, n_b), counts(p_a, n_a)) *
+        (abs(change - truth) > abs(truth)))
+}
+in_sample_pairs <- pairs %>%
+  filter(in_sample) %>%
+  mutate(map_b = full_b$two_stage[pairs$in_sample],
+         map_a = full_a$two_stage[pairs$in_sample])
+in_sample_pairs$worse <- with(in_sample_pairs, mapply(
+  worse_than_no_change, map_b, map_a, mosquito_number_b, mosquito_number_a,
+  rho_hat[insecticide_type]))
+worse_percent <- function(p) 100 * sum(p$w_in_sample * p$worse) /
+  sum(p$w_in_sample)
+worse_replicates <- cluster_bootstrap(in_sample_pairs, worse_percent)
+worse <- tibble(percent = worse_percent(in_sample_pairs),
+                lower = quantile(worse_replicates, 0.025, names = FALSE),
+                upper = quantile(worse_replicates, 0.975, names = FALSE),
+                pairs = nrow(in_sample_pairs))
+dir.create("outputs/paper_statistics", showWarnings = FALSE)
+write.csv(worse, "outputs/paper_statistics/worse_than_no_change.csv",
+          row.names = FALSE)
+cat(sprintf(paste("\nexpected %% of in-sample pairs of single bioassays whose",
+                  "observed change is further from the true change than zero",
+                  "is: %.1f%% [%.1f%%, %.1f%%] (%i pairs)\n"),
+            worse$percent, worse$lower, worse$upper, worse$pairs))
