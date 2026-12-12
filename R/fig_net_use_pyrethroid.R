@@ -13,7 +13,7 @@ summary_years <- c(2000, 2005, 2010, 2015, 2020, 2024, 2025)
 # the last year of net_use_cube.tif
 last_net_year <- 2024
 
-netcrop <- read_csv("data/raw/itn/net_use_20261002/netcrop_multitype_timeseries.csv",
+netcrop <- read_csv("data/raw/itn/net_use_20261130/netcrop_multitype_timeseries.csv",
                     show_col_types = FALSE) %>%
   filter(year %in% years) %>%
   mutate(country_name = printable_country_name(

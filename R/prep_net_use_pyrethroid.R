@@ -12,17 +12,19 @@
 # R/net_type_weight.R.
 #
 # Net use from either of two sources (net_use_source in selection_design()):
-#   run06   the MITN run 06 use layers (data/raw/itn/net_use_20261002,
-#           downloaded 2 October 2026 with the corrected 2025 layer), of the
-#           same run as the net crop by type. They are missing outside the 44
-#           countries of the net crop (361,587 mask cells: North Africa, South
-#           Africa, Lesotho, small islands, and 5 cells of Equatorial Guinea,
-#           and up to 39 more cells in some years), and are set to 0 there.
-#           The legacy layers are 0 there too but for 166 cell-years (150 in
-#           Egypt, 12 in Equatorial Guinea, 4 in Guinea-Bissau)
+#   run06   the MITN use layers of 30 November 2026
+#           (data/raw/itn/net_use_20261130; its README is a copy of that of
+#           the run 06 layers of 2 October, net_use_20261002, which these
+#           replace), of the same run as the net crop by type. They are
+#           missing outside the 44 countries of the net crop (361,585 to
+#           361,721 mask cells by year, 361,587 in most: North Africa, South
+#           Africa, Lesotho, small islands, and a few cells of Equatorial
+#           Guinea), and are set to 0 there. The legacy layers are 0 there too
+#           but for 227 cell-years (150 in Egypt, 47 in Angola, 12 in
+#           Equatorial Guinea, 12 in Niger, 4 in Guinea-Bissau, 2 in DR Congo)
 #   legacy  the layers of net_use_cube.tif (prep_rasters.R), 2000-2024, whose
 #           2024 layer is a copy of 2023; the model carries 2024 forward. They
-#           differ from run 06's by up to 0.98 at a cell (mean absolute
+#           differ from run 06's by up to 0.96 at a cell (mean absolute
 #           difference 0.06-0.14 over the mask, by year)
 #
 # Net use by type (#75), for R/fig_ento_epi_impact.R: the net crop's columns
@@ -61,10 +63,10 @@ mask <- rast("data/clean/raster_mask.tif")
 
 # monthly net crop by admin 1 unit and type. admin1_id is the fdef_id of the
 # admin 1 raster (all 582 units are in it); area_id matches none of its values
-netcrop <- read_csv("data/raw/itn/net_use_20261002/netcrop_multitype_timeseries.csv",
+netcrop <- read_csv("data/raw/itn/net_use_20261130/netcrop_multitype_timeseries.csv",
                     show_col_types = FALSE) %>%
   filter(year %in% years)
-# the types make up all nets (to rounding: 4e-9 nets in the 2 October file)
+# the types make up all nets (to rounding: 2e-9 nets in the 30 November file)
 stopifnot(all(abs(netcrop$cITN + netcrop$LLIN + netcrop$PBO + netcrop$DAI -
                     netcrop$`Total Nets`) < 1e-6))
 
@@ -184,7 +186,7 @@ stopifnot(identical(names(net_use), names(use_legacy)),
 
 # run 06, 0 at the cells it lacks
 use_run06 <- process_use(
-  sprintf("data/raw/itn/net_use_20261002/use_%d_mean.tif", years), years)
+  sprintf("data/raw/itn/net_use_20261130/use_%d_mean.tif", years), years)
 run06_missing <- terra::mask(is.na(use_run06), mask)
 missing <- terra::values(run06_missing, mat = TRUE)[mask_cells, ] == 1
 cat("run 06 use missing at mask cells, by year:", colSums(missing), "\n")
