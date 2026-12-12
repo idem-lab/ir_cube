@@ -20,7 +20,6 @@ source("R/dynamical_predictions.R")
 
 fit_fold <- function(train_df,
                      test_df,
-                     before_df = NULL,
                      x_cell_years,
                      cell_years_index,
                      df,
@@ -29,7 +28,7 @@ fit_fold <- function(train_df,
                      options = dynamical_model_options(),
                      x_cells_init = NULL,
                      settings = dynamical_mcmc_settings(),
-                     stored_draws = 2000) {
+                     stored_draws = max_draws) {
 
   # the model, with the likelihood over the training fold (R/dynamical_model.R)
   built <- build_dynamical_model(train_df = train_df,
@@ -71,12 +70,7 @@ fit_fold <- function(train_df,
   # the overdispersion of each insecticide type
   rho_types <- built$terms$rho_types
 
-  # Optionally, predictions at a second set of cell-years: the forecasting
-  # experiment is scored on the change in mortality between the window before
-  # the cut and the holdout window (#12 review 5.1).
-  report("computing predictions at %d held-out assays%s", nrow(test_df),
-         if (is.null(before_df)) "" else
-           sprintf(" and %d before-window records", nrow(before_df)))
+  report("computing predictions at %d held-out assays", nrow(test_df))
   prediction_draws <- calculate(
     population_mortality_vec_test = population_mortality_vec_test,
     rho_types = rho_types,
@@ -108,24 +102,9 @@ fit_fold <- function(train_df,
   rm(prediction_matrix, prediction_draws)
   invisible(gc())
 
-  # The before-window predictions come from a second calculate() on the same
-  # draws, to save memory. Without nsim calculate() is deterministic in the
-  # draws, so draw i here is paired with draw i above.
-  p_draws_before <- NULL
-  if (!is.null(before_df) && nrow(before_df) > 0) {
-    population_mortality_vec_before <- built$mortality(before_df)
-    before_draws <- calculate(
-      population_mortality_vec_before = population_mortality_vec_before,
-      values = draws
-    )
-    p_draws_before <- as.matrix(before_draws)
-    rm(before_draws)
-    invisible(gc())
-  }
-
-  # Thin the stored prediction draws, on one set of indices so that p, rho and
-  # the before-window p stay paired. The scoring thins to 2,000 draws anyway;
-  # ESS is measured above, on the unthinned draws.
+  # Thin the stored prediction draws, on one set of indices so that p and rho
+  # stay paired, by the rule of thin_draws() (paired_draw_index()). ESS is
+  # measured above, on the unthinned draws.
   keep_draws <- if (nrow(p_draws) > stored_draws) {
     round(seq(1, nrow(p_draws), length.out = stored_draws))
   } else {
@@ -133,9 +112,6 @@ fit_fold <- function(train_df,
   }
   p_draws <- p_draws[keep_draws, , drop = FALSE]
   rho_type_draws <- rho_type_draws[keep_draws, , drop = FALSE]
-  if (!is.null(p_draws_before)) {
-    p_draws_before <- p_draws_before[keep_draws, , drop = FALSE]
-  }
 
   convergence <- coda::gelman.diag(draws,
                                    multivariate = FALSE,
@@ -161,8 +137,6 @@ fit_fold <- function(train_df,
        options = built$options,
        x_cells_init = x_cells_init,
        test_df = test_df,
-       p_draws_before = p_draws_before,
-       before_df = before_df,
        convergence = convergence,
        chain_check = chain_check,
        ess = ess,
@@ -179,18 +153,16 @@ fit_fold <- function(train_df,
 # from fit_fold()'s result `fit` and its training set `train_df`. At the draws
 # p_draws was thinned to, by dynamical_logit() (R/dynamical_predictions.R):
 # on the logit scale the predictions do not round to 0 or 1, as p_draws does
-# beyond |logit| ~ 37. The before window (forecasting folds) is the training
-# assays in `before_years`, flagged `before`, in the order of fit$before_df.
-# Returns
+# beyond |logit| ~ 37. Returns
 #   training     the training assays: type_id, lon, lat, year, cell, died,
-#                mosquito_number, before
+#                mosquito_number, study
 #   test_df      fit$test_df
 #   logit_train  draws x training assays
 #   logit_test   draws x held-out assays
-#   max_difference  max |plogis(logit) - p| against p_draws and
-#                p_draws_before; stops above 1e-6. On the probability scale,
-#                since qlogis(p) loses precision as p nears 0 or 1
-fold_assay_draws <- function(fit, train_df, before_years = NULL, df,
+#   max_difference  max |plogis(logit) - p| against p_draws; stops above
+#                1e-6. On the probability scale, since qlogis(p) loses
+#                precision as p nears 0 or 1
+fold_assay_draws <- function(fit, train_df, df,
                              x_cell_years, cell_years_index, classes_index,
                              types) {
 
@@ -205,23 +177,11 @@ fold_assay_draws <- function(fit, train_df, before_years = NULL, df,
   rm(parameters)
 
   training <- transmute(train_df, type_id, lon = longitude, lat = latitude,
-                        year, cell, died, mosquito_number, study,
-                        before = year %in% before_years)
-  before_rows <- train_df[training$before, ]
-  stopifnot(nrow(before_rows) == NROW(fit$before_df),
-            identical(paste(before_rows$cell_id, before_rows$type_id,
-                            before_rows$year_id),
-                      paste(fit$before_df$cell_id, fit$before_df$type_id,
-                            fit$before_df$year_id)))
+                        year, cell, died, mosquito_number, study)
 
   # the recursion over long forecast windows accumulates rounding (4.9e-8 on
   # the logit scale on temporal_forecasting 2014)
-  difference <- max(
-    abs(plogis(logit_test) - fit$p_draws),
-    if (!is.null(fit$p_draws_before)) {
-      abs(plogis(logit_train[, training$before, drop = FALSE]) -
-            fit$p_draws_before)
-    })
+  difference <- max(abs(plogis(logit_test) - fit$p_draws))
   cat(sprintf(paste("%s | assay draws: %i x (%i training + %i held out),",
                     "max |difference| from p_draws %.3g\n"),
               format(Sys.time(), "%Y-%m-%d %H:%M:%S"), length(index),

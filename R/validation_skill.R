@@ -41,14 +41,6 @@ suppressMessages({
 n_bootstrap <- 2000
 
 
-# The per-record scores carry the map and the data floor (#32); stop on
-# scores written before that
-require_map_columns <- function(scores) {
-  stopifnot(all(c("map", "floor") %in% names(scores)))
-  scores
-}
-
-
 # The joint posterior of rho by type (fig_illustrate_bioassay_variability.R),
 # one row per bootstrap replicate
 rho_replicates <- function(n = n_bootstrap,
@@ -108,7 +100,7 @@ level_statistic <- function(predictions, pools = 1) {
     variance <- mean((data$observed - mean(data$observed)) ^ 2)
     floor <- mean(record_floor(data, rho), na.rm = TRUE)
     scores <- vapply(predictions, function(column) {
-      100 * (1 - mean((data$observed - data[[column]]) ^ 2) / variance)
+      100 * (1 - mse(data$observed, data[[column]]) / variance)
     }, numeric(1))
     c(ceiling = 100 * (1 - floor / variance),
       setNames(100 * (1 - (1 + 1 / pools) * floor / variance),

@@ -36,11 +36,10 @@
 # predictive mean changes (#32), per group: the bias of the map and of the
 # predictive mean (they differ by the pull towards 0.5), the MSE of each, the
 # data floor, the model floor U and its share of the remainder above the data
-# floor, and coverage with and without u, p and sy, reported nowhere else.
+# floor, and coverage with and without u, p and sy, printed only.
 #
-# Writes outputs/two_stage/cv_headline_two_stage.csv,
-# outputs/two_stage/cv_horizon_two_stage.csv and
-# outputs/two_stage/cv_map_two_stage.csv.
+# Writes outputs/two_stage/cv_headline_two_stage.csv and
+# outputs/two_stage/cv_horizon_two_stage.csv.
 
 source("R/validation_scoring.R")
 
@@ -158,15 +157,14 @@ write.csv(horizon, file.path(output_dir, "cv_horizon_two_stage.csv"),
 # No bootstrap: these say what the switch to the map changes and how the
 # two-stage remainder splits, not whether the model beats another
 map_summary <- function(data) {
-  remainder <- mean((data$observed - data$map) ^ 2) -
-    mean(data$floor, na.rm = TRUE)
+  remainder <- mse(data$observed, data$map) - mean(data$floor, na.rm = TRUE)
   tibble(
     n = nrow(data),
     bias_map = mean(data$map - data$observed),
     bias_predictive = mean(data$predicted - data$observed),
     mean_pull = mean(data$predicted - data$map),
-    mse_map = mean((data$observed - data$map) ^ 2),
-    mse_predictive = mean((data$observed - data$predicted) ^ 2),
+    mse_map = mse(data$observed, data$map),
+    mse_predictive = mse(data$observed, data$predicted),
     data_floor = mean(data$floor, na.rm = TRUE),
     model_floor = mean(data$model_floor),
     model_floor_share = model_floor / remainder,
@@ -187,8 +185,6 @@ map_groups <- c(
 map_table <- bind_rows(lapply(names(map_groups), function(name) {
   map_summary(map_groups[[name]]) %>% mutate(experiment = name, .before = 1)
 }))
-write.csv(map_table, file.path(output_dir, "cv_map_two_stage.csv"),
-          row.names = FALSE)
 
 
 # report ------------------------------------------------------------------------------

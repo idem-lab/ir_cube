@@ -66,7 +66,7 @@ country_bioassay_counts <- df %>%
     n_insecticides = n()
   ) %>%
   filter(
-    n_insecticides == 9
+    n_insecticides == n_distinct(df$insecticide_type)
   ) %>%
   pivot_wider(
     names_from = country_name,
@@ -82,8 +82,6 @@ country_bioassay_counts <- df %>%
 countries_to_validate <- country_bioassay_counts %>%
   select(-insecticide_type) %>%
   colnames()
-
-countries_to_validate
 
 # Leave-one-country-out is not defined here. It confounds spatial prediction
 # with the country initial condition: a held-out country's init_country_raw has
@@ -162,24 +160,6 @@ df_interp <- df %>%
     fold = factor(fold, levels = c("excluded", "training", "test"))
   )
 
-# check the training and test splits contain all the insecticides
-df_interp %>%
-  filter(
-    fold != "excluded"
-  ) %>%
-  group_by(
-    fold,
-    insecticide_type
-  ) %>%
-  summarise(
-    records = n()
-  ) %>%
-  pivot_wider(
-    names_from = fold,
-              values_from  = records
-  )
-  
-
 # plot the training and test split, with circles and coloured points. Built
 # inside the condition: polygonising the mask took a few seconds on every
 # source() of this file, including from the fitting scripts, which never draw it
@@ -241,28 +221,6 @@ spatial_interpolation <- list(
 
 # Temporal forecasting
 
-# work out then the latest covariate layers are to get the three test years
-
-nets_cube <- rast("data/clean/net_use_cube.tif")
-irs_cube <- rast("data/clean/irs_coverage_scaled_cube.tif")
-pop_cube <- rast("data/clean/pop_scaled_cube.tif")
-nets_final_year <- nets_cube %>%
-  names() %>%
-  tail(1) %>%
-  str_remove("nets_") %>%
-  as.numeric()
-irs_final_year <- irs_cube %>%
-  names() %>%
-  tail(1) %>%
-  str_remove("irs_") %>%
-  as.numeric()
-pop_final_year <- pop_cube %>%
-  names() %>%
-  tail(1) %>%
-  str_remove("pop_") %>%
-  as.numeric()
-final_year <- min(nets_final_year, irs_final_year, pop_final_year)
-
 # Build one forecasting fold from a cut year and a window length.
 #
 # `training` must be `year < cut_year`, not "not in the test years": the
@@ -270,14 +228,9 @@ final_year <- min(nets_final_year, irs_final_year, pop_final_year)
 # the forecast an interpolation, which favoured the dynamical model over the
 # nearest neighbour null (#12 review).
 #
-# `before` is the window of equal length immediately before the cut. The
-# forecasting experiment is scored on the change in mortality between that
-# window and the holdout window, which differences the site level out and leaves
-# the local slope — otherwise the test is largely spatial, since most held-out
-# site-years have training data a few years earlier (#12 review 5.1). Those
-# records are part of the training set; they are named here so the model's
-# predictions at them can be requested at fitting time, the only time they can
-# be.
+# `before` is the window of equal length immediately before the cut, part of
+# the training set. R/validation_change.R pairs its assays with the holdout's
+# at the same pixel, for the change in mortality between the two windows.
 forecasting_fold <- function(cut_year, window, data = df) {
 
   test_years <- cut_year + seq_len(window) - 1
@@ -339,12 +292,4 @@ names(temporal_forecasting_folds) <- as.character(forecast_cuts)
 # `year <= cut`, so the cut year itself appeared in both training and
 # holdout, and its window landed on the one pause in twenty years of decline
 # and was also the thinnest. Do not reinstate it.
-
-# the validation experiments, and the only ones scored anywhere
-validation_experiments <- c("spatial_interpolation", "spatial_blocks",
-                            "temporal_forecasting")
-
-# these are the train and test sets
-spatial_interpolation
-temporal_forecasting_folds
 

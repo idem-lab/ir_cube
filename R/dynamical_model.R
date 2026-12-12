@@ -27,11 +27,9 @@ source("R/chain_checks.R")
 
 # model options ------------------------------------------------------------
 
-# Switches for model terms. The defaults (population d_half 270 in
-# selection_design(); #37) are not those of the fits before #37 (d_half 50).
-# A fit's own options are saved with it (model_options), with the basis of
-# the latent smooths (options$smooth, smooth_basis()), and the scripts that
-# use a fit take them from there.
+# Switches for model terms. A fit's own options are saved with it
+# (model_options), with the basis of the latent smooths (options$smooth,
+# smooth_basis()), and the scripts that use a fit take them from there.
 #   init_covariates   names of static covariates of the initial state, from
 #                     init_covariate_names(selection_columns), or NULL for
 #                     none (#19)
@@ -39,19 +37,14 @@ source("R/chain_checks.R")
 #                     (selection_design(), R/model_covariates.R; #23);
 #                     build_dynamical_model() checks the matrix's columns
 #                     against it
-#   reversion         reversion to susceptibility (#24): "estimated" for one
-#                     rate per class, or FALSE for none
 dynamical_model_options <- function(init_covariates =
                                       init_covariate_names(selection_columns),
-                                    selection_columns = selection_design(),
-                                    reversion = "estimated") {
+                                    selection_columns = selection_design()) {
   list(init_covariates = init_covariates,
-       selection_columns = selection_columns,
-       reversion = reversion)
+       selection_columns = selection_columns)
 }
 
 check_dynamical_model_options <- function(options) {
-  reversion <- options$reversion
   init_covariates <- options$init_covariates
   stopifnot(
     # init_covariate_centre and smooth are set by build_dynamical_model()
@@ -59,13 +52,11 @@ check_dynamical_model_options <- function(options) {
              names(dynamical_model_options())),
     is.null(options$init_covariate_centre) ||
       identical(colnames(options$init_covariate_centre), init_covariates),
-    isFALSE(reversion) || identical(reversion, "estimated"),
     is.null(init_covariates) ||
       (is.character(init_covariates) && !anyDuplicated(init_covariates) &&
          all(init_covariates %in%
-               init_covariate_names(options$selection_columns))))
-  # errors on a design selection_design() does not build
-  complete_selection_design(options$selection_columns)
+               init_covariate_names(options$selection_columns))),
+    identical(options$selection_columns, selection_design()))
   invisible(options)
 }
 
@@ -302,17 +293,15 @@ dynamical_variables <- function(n_covs, n_classes, n_types, n_regions,
   # new to a cached fit, the coefficients start small, inside their constraint
   starts["init_coef"] <- -0.05
 
-  # Reversion to susceptibility (#24), estimated: a per-year rate per class,
+  # Reversion to susceptibility (#24): a per-year rate per class,
   # constrained to move towards susceptibility; see reversion_kappa() for the
   # sign convention. Half-normal with sd 0.3 on the logit scale per year: at
   # 0.1 the odds of resistance halve in 7 years without selection, and at the
   # 97.5% prior quantile (0.67) in one year. The simulation of #24 found the
   # rate recovered, with the data dominating a prior of sd 0.1, and trading
   # off mildly with the selection effects and the mortality floor.
-  reversion <- if (identical(options$reversion, "estimated")) {
-    list(reversion_rate = normal(0, 0.3, truncation = c(0, Inf),
-                                 dim = n_classes))
-  }
+  reversion <- list(reversion_rate = normal(0, 0.3, truncation = c(0, Inf),
+                                            dim = n_classes))
   labels$reversion_rate <- dimension_labels(levels$classes)
   # new to a cached fit, the rate starts low: left to greta, it starts around
   # 1 per year, which drives p to 1 at most assays and stalled a short run at
@@ -364,12 +353,9 @@ dynamical_variables <- function(n_covs, n_classes, n_types, n_regions,
 # i.e. without selection, logit resistance changes by kappa per year and logit
 # susceptibility by -kappa. The selection terms stay strictly positive. kappa
 # is per class (kdr gives resistance to both DDT and the pyrethroids), expanded
-# here to types: n_types, -reversion_rate when estimated, and NULL for none.
-# For greta arrays or one draw in plain R.
-reversion_kappa <- function(v, classes_index, options) {
-  if (isFALSE(options$reversion)) {
-    return(NULL)
-  }
+# here to types: n_types, -reversion_rate. For greta arrays or one draw in
+# plain R.
+reversion_kappa <- function(v, classes_index) {
   -v$reversion_rate[classes_index]
 }
 
@@ -399,7 +385,7 @@ init_covariate_shift <- function(init_coef, options) {
 #                       initial-state covariates are added at each cell
 #   init_coef           n_init_covs x n_types, their coefficients, or NULL
 #   kappa_type          n_types, the per-year change in logit resistance from
-#                       reversion (<= 0), or NULL for none (reversion_kappa())
+#                       reversion (<= 0; reversion_kappa())
 #   smooth_weights_selection, smooth_weights_floor,
 #   floor_log_hazard    the latent smooths and the floor (smooth_terms(),
 #                       R/latent_smooth.R)
@@ -458,7 +444,7 @@ dynamical_terms <- function(v, classes_index, types,
          rho_types = rho_types,
          logit_init_relative = logit_init_relative,
          init_coef = v$init_coef,
-         kappa_type = reversion_kappa(v, classes_index, options),
+         kappa_type = reversion_kappa(v, classes_index),
          beta_class = beta_class),
     smooth_terms(v, options$smooth, classes_index))
 }
@@ -843,12 +829,12 @@ logit_init_relative_rows <- function(terms, country, type, x_init = NULL) {
 #   logit_init           (B, J, 1) logit q_0 of each pair
 #   log_multiplier       (B, J, 1) log multiplier of each pair's cumulative
 #                        log fitness, u_s(x)
-#   kappa_type           (B, n_types, 1) reversion kappa per type (optional)
+#   kappa_type           (B, n_types, 1) reversion kappa per type
 #   x_pairs              (J, n_times, n_covs) covariates of each pair's cell
 #   pair_type            (J) 0-based type of each pair
 # Returns (B, J, n_times): the fraction susceptible for each pair and year.
 tf_closed_form_states <- function(beta_type, logit_init, log_multiplier,
-                                  kappa_type = NULL, x_pairs, pair_type) {
+                                  kappa_type, x_pairs, pair_type) {
   tf <- tensorflow::tf
   dtype <- beta_type$dtype
   # reshaped to a vector, since reticulate passes a length-one R vector as a
@@ -869,11 +855,9 @@ tf_closed_form_states <- function(beta_type, logit_init, log_multiplier,
   logit_q <- logit_init - tf$exp(log_multiplier) * tf$cumsum(log_w, axis = 2L)
 
   # reversion: - t kappa in year t (see reversion_kappa())
-  if (!is.null(kappa_type)) {
-    years <- tf$reshape(tf$range(1, n_times + 1, dtype = dtype),
-                        c(1L, 1L, -1L))
-    logit_q <- logit_q - tf$gather(kappa_type, pair_type, axis = 1L) * years
-  }
+  years <- tf$reshape(tf$range(1, n_times + 1, dtype = dtype),
+                      c(1L, 1L, -1L))
+  logit_q <- logit_q - tf$gather(kappa_type, pair_type, axis = 1L) * years
 
   tf$sigmoid(logit_q)
 }
@@ -911,23 +895,15 @@ closed_form_states <- function(terms, x_cell_years, pair_cell, pair_type,
   op_env <- new.env(parent = globalenv())
   op_env$tf_closed_form_states <- tf_closed_form_states
 
-  # the reversion kappa of each type, if any, is a greta array when estimated
-  # and data when fixed
-  kappa <- if (!is.null(terms$kappa_type)) {
-    list(if (inherits(terms$kappa_type, "greta_array")) terms$kappa_type else
-      as_data(terms$kappa_type))
-  }
-
-  do.call(greta:::op, c(
-    list("closed_form_states",
-         terms$beta_type,
-         logit_init,
-         log_multiplier),
-    kappa,
-    list(operation_args = list(
-           x_pairs = x_pairs,
-           pair_type = as.integer(pair_type - 1)),
-         tf_operation = "tf_closed_form_states",
-         tf_function_env = op_env,
-         dim = c(length(pair_cell), n_times))))
+  greta:::op("closed_form_states",
+             terms$beta_type,
+             logit_init,
+             log_multiplier,
+             terms$kappa_type,
+             operation_args = list(
+               x_pairs = x_pairs,
+               pair_type = as.integer(pair_type - 1)),
+             tf_operation = "tf_closed_form_states",
+             tf_function_env = op_env,
+             dim = c(length(pair_cell), n_times))
 }

@@ -105,8 +105,12 @@ chain_check <- check_chains(draws, chain_log_density(m, draws),
                             built$variable_labels)
 cat(chain_check_lines(chain_check), sep = "\n")
 
-# save fitted model to use for plotting and predictions
-save.image(file = "temporary/fitted_model.RData")
+# save fitted model to use for plotting and predictions: every object but the
+# functions, which the scripts that load it source from the current code
+saved <- ls(all.names = TRUE)
+saved <- saved[!vapply(saved, function(name) is.function(get(name)),
+                       logical(1))]
+save(list = saved, file = "temporary/fitted_model.RData")
 
 # the initial values are not rewritten from this fit: to start later fits from
 # it, run R/drop_stuck_chains.R on it, then write_dynamical_inits(draws, built)

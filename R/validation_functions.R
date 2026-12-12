@@ -166,27 +166,6 @@ pit_to_z <- function(pit) {
 
 # calibration --------------------------------------------------------------
 
-# Empirical coverage of central predictive intervals, at each nominal level.
-# Computed from the randomised PIT values, for which an observation falls in
-# the central interval of level `level` exactly when the PIT lies within
-# ((1 - level) / 2, (1 + level) / 2). Doing it this way avoids the conservatism
-# that discreteness introduces into quantile-based intervals, so a calibrated
-# model sits on the diagonal.
-coverage_curve <- function(pit, levels = seq(0.1, 0.95, by = 0.05)) {
-  pit <- as.matrix(pit)
-  covered <- vapply(
-    levels,
-    function(level) {
-      lower <- (1 - level) / 2
-      upper <- (1 + level) / 2
-      mean(pit > lower & pit < upper)
-    },
-    numeric(1)
-  )
-  data.frame(nominal = levels,
-             empirical = covered)
-}
-
 # Cramer-von Mises criterion for deviation from a standard uniform. Expectation
 # 0 for a calibrated model; corresponds to the PS2 statistic of Taggart (2022),
 # which decomposes into over/under-prediction and over/under-dispersion
@@ -293,11 +272,9 @@ model_floor_mse <- function(map, sd) {
   rowMeans(deviation ^ 2)
 }
 
-# root mean squared error on the proportion scale. (The definition previously
-# used in the validation scripts squared the mean error rather than the errors,
-# which measures bias rather than error; see issue #11)
-rmse <- function(observed, predicted) {
-  sqrt(mean((observed - predicted) ^ 2))
+# mean squared error on the proportion scale
+mse <- function(observed, predicted) {
+  mean((observed - predicted) ^ 2)
 }
 
 

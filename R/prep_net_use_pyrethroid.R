@@ -1,6 +1,6 @@
 # Pyrethroid-only net use (#26): net use times the share of nets in use that
-# select for pyrethroid resistance, for the selection design option
-# nets = "pyrethroid" (selection_design() in R/model_covariates.R). PBO and
+# select for pyrethroid resistance, the net use column of the selection design
+# (selection_design() in R/model_covariates.R). PBO and
 # dual-AI nets are assumed to add no selection, and a conventional ITN (cITN)
 # to expose a fraction w of the vectors an LLIN does:
 #
@@ -8,51 +8,42 @@
 #
 # with a(x) the admin 1 unit, and the share an annual mean over months,
 # weighted by the net crop: the sum over months of w cITN + LLIN over the sum
-# over months of all nets. w = 0.25 (main) or 0.47 (sensitivity), from
-# R/net_type_weight.R.
+# over months of all nets. w = 0.25, from R/net_type_weight.R.
 #
-# Net use from either of two sources (net_use_source in selection_design()):
-#   run06   the MITN run 06 use layers (data/raw/itn/net_use_20261002,
-#           downloaded 2 October 2026 with the corrected 2025 layer), of the
-#           same run as the net crop by type. They are missing outside the 44
-#           countries of the net crop (361,587 mask cells: North Africa, South
-#           Africa, Lesotho, small islands, and 5 cells of Equatorial Guinea,
-#           and up to 39 more cells in some years), and are set to 0 there.
-#           The legacy layers are 0 there too but for 166 cell-years (150 in
-#           Egypt, 12 in Equatorial Guinea, 4 in Guinea-Bissau)
-#   legacy  the layers of net_use_cube.tif (prep_rasters.R), 2000-2024, whose
-#           2024 layer is a copy of 2023; the model carries 2024 forward. They
-#           differ from run 06's by up to 0.98 at a cell (mean absolute
-#           difference 0.06-0.14 over the mask, by year)
+# Net use is MITN run 06: the use layers of 30 November 2026
+# (data/raw/itn/net_use_20261130), of the same run as the net crop by type.
+# They are missing outside the 44 countries of the net crop (361,585 to
+# 361,721 mask cells by year, 361,587 in most: North Africa, South Africa,
+# Lesotho, small islands, and a few cells of Equatorial Guinea), and are set
+# to 0 there.
 #
 # Net use by type (#75), for R/fig_ento_epi_impact.R: the net crop's columns
 # cITN, LLIN, PBO and DAI make up its Total Nets, and form three groups,
-#   pyrethroid-only  LLIN + w cITN, with the main w = 0.25, as above
+#   pyrethroid-only  LLIN + w cITN, as above
 #   PBO              PBO, the pyrethroid-PBO nets
 #   dual-AI          DAI, the dual-AI nets: pyrethroid-chlorfenapyr and
 #                    pyrethroid-pyriproxyfen nets, which the file does not
 #                    separate
 # each with run 06 use times the group's share of the net crop, as above.
 #
-# Writes, for each w, data/clean/net_use_pyrethroid_cube_w<w>.tif (run06,
-# layers nets_<year>, 2000-2025) and net_use_pyrethroid_legacy_cube_w<w>.tif
-# (legacy, 2000-2024), processed as net_use_cube.tif is in prep_rasters.R;
+# Writes data/clean/net_use_pyrethroid_cube_w0.25.tif (layers nets_<year>,
+# 2000-2025), processed as net_use_cube.tif is in prep_rasters.R;
 # data/clean/net_use_run06_cube.tif, all run 06 net use processed the same
-# way, and net_use_run06_filled.tif, 1 at the cells set to 0;
-# data/clean/net_pyrethroid_share_cube_w<w>.tif (layers share_<year>,
-# 2000-2025, the share at each mask cell); and the run 06 use of the other two
-# groups, data/clean/net_use_pbo_cube.tif and net_use_dual_ai_cube.tif (layers
-# nets_<year>, 2000-2025), the pyrethroid-only group's being
-# net_use_pyrethroid_cube_w0.25.tif. Run after prep_rasters.R. It took 4 minutes
-# and peaked at 14 GB of memory.
+# way, and net_use_run06_filled.tif, 1 at the cells set to 0; and the run 06
+# use of the other two groups, data/clean/net_use_pbo_cube.tif and
+# net_use_dual_ai_cube.tif (layers nets_<year>, 2000-2025). Run after
+# prep_rasters.R. It takes about 7 minutes and runs within 10 GB of memory.
 
 source("R/packages.R")
 source("R/functions.R")
+source("R/model_covariates.R")
 
-net_type_w <- c(0.25, 0.47)
+# terra sizes its in-memory work by the machine's free memory, not by a job's
+# memory limit; at most 4 GB, so larger rasters are processed on disk
+terra::terraOptions(memmax = 4)
+
+net_type_w <- selection_design()$net_w
 years <- 2000:2025
-# the legacy layers end in 2024 (a copy of 2023)
-legacy_years <- 2000:2024
 
 mask <- rast("data/clean/raster_mask.tif")
 
@@ -61,10 +52,10 @@ mask <- rast("data/clean/raster_mask.tif")
 
 # monthly net crop by admin 1 unit and type. admin1_id is the fdef_id of the
 # admin 1 raster (all 582 units are in it); area_id matches none of its values
-netcrop <- read_csv("data/raw/itn/net_use_20261002/netcrop_multitype_timeseries.csv",
+netcrop <- read_csv("data/raw/itn/net_use_20261130/netcrop_multitype_timeseries.csv",
                     show_col_types = FALSE) %>%
   filter(year %in% years)
-# the types make up all nets (to rounding: 4e-9 nets in the 2 October file)
+# the types make up all nets (to rounding: 2e-9 nets in the 30 November file)
 stopifnot(all(abs(netcrop$cITN + netcrop$LLIN + netcrop$PBO + netcrop$DAI -
                     netcrop$`Total Nets`) < 1e-6))
 
@@ -174,36 +165,18 @@ process_use <- function(files, years) {
   use
 }
 
-# legacy: net_use_cube.tif, to float precision
-use_legacy <- process_use(sprintf("data/raw/itn/net_use/ITN_%d_use_mean.tif",
-                                  legacy_years), legacy_years)
-net_use <- rast("data/clean/net_use_cube.tif")
-stopifnot(identical(names(net_use), names(use_legacy)),
-          all(terra::global(abs(net_use - use_legacy), "max",
-                            na.rm = TRUE)[[1]] < 1e-6))
-
 # run 06, 0 at the cells it lacks
 use_run06 <- process_use(
-  sprintf("data/raw/itn/net_use_20261002/use_%d_mean.tif", years), years)
+  sprintf("data/raw/itn/net_use_20261130/use_%d_mean.tif", years), years)
 run06_missing <- terra::mask(is.na(use_run06), mask)
 missing <- terra::values(run06_missing, mat = TRUE)[mask_cells, ] == 1
 cat("run 06 use missing at mask cells, by year:", colSums(missing), "\n")
-cat("of which with legacy use > 0.01, by country (cell-years, 2000-2024):\n")
-legacy_fill <- terra::values(use_legacy, mat = TRUE)[mask_cells, ]
-country <- terra::values(rast("data/clean/country_raster.tif"),
-                         dataframe = TRUE)[mask_cells, 1]
-print(table(rep(as.character(country), length(legacy_years))[
-  missing[, seq_along(legacy_years)] & legacy_fill > 0.01]))
-rm(legacy_fill)
 use_run06 <- terra::mask(terra::classify(use_run06, cbind(NA, 0)), mask)
 terra::writeRaster(run06_missing, "data/clean/net_use_run06_filled.tif",
                    overwrite = TRUE)
 stopifnot(!anyNA(terra::values(use_run06, mat = TRUE)[mask_cells, ]))
 terra::writeRaster(use_run06, "data/clean/net_use_run06_cube.tif",
                    overwrite = TRUE)
-
-uses <- list(run06 = use_run06, legacy = use_legacy)
-cube_suffix <- c(run06 = "", legacy = "_legacy")
 
 # the values of `value_column` of the ids in `table`, ids x years
 share_by <- function(ids, table, id_column, value_column) {
@@ -246,38 +219,32 @@ share_raster <- function(share) {
   share_cube
 }
 
-for (w in net_type_w) {
-  share_cube <- share_raster(cell_share(w * citn + llin, empty = 1))
-  terra::writeRaster(share_cube,
-                     sprintf("data/clean/net_pyrethroid_share_cube_w%.2f.tif",
-                             w),
-                     overwrite = TRUE)
-
-  for (source in names(uses)) {
-    use <- uses[[source]]
-    net_use_pyrethroid <- use * share_cube[[sub("nets", "share", names(use))]]
-    names(net_use_pyrethroid) <- names(use)
-    terra::writeRaster(net_use_pyrethroid,
-                       sprintf("data/clean/net_use_pyrethroid%s_cube_w%.2f.tif",
-                               cube_suffix[[source]], w),
-                       overwrite = TRUE)
-  }
-}
-
-
-# net use by type (#75) -------------------------------------------------------
-
-# the shares of the three groups, with the main w, and of cITNs. Where there
-# are no nets, all are pyrethroid-only
-type_w <- net_type_w[1]
-type_shares <- list(pyrethroid = cell_share(type_w * citn + llin, empty = 1),
+# the shares of the three groups, and of cITNs. Where there are no nets, all
+# are pyrethroid-only
+type_shares <- list(pyrethroid = cell_share(net_type_w * citn + llin,
+                                            empty = 1),
                     pbo = cell_share(pbo, empty = 0),
                     dual_ai = cell_share(dai, empty = 0),
                     citn = cell_share(citn, empty = 0))
 # with the weight cITNs lack, the groups make up all nets
 stopifnot(all(abs(type_shares$pyrethroid + type_shares$pbo +
-                    type_shares$dual_ai + (1 - type_w) * type_shares$citn -
+                    type_shares$dual_ai + (1 - net_type_w) * type_shares$citn -
                     1) < 1e-9))
+
+share_cube <- share_raster(type_shares$pyrethroid)
+net_use_pyrethroid <- use_run06 * share_cube[[sub("nets", "share",
+                                                  names(use_run06))]]
+names(net_use_pyrethroid) <- names(use_run06)
+terra::writeRaster(net_use_pyrethroid,
+                   sprintf("data/clean/net_use_pyrethroid_cube_w%.2f.tif",
+                           net_type_w),
+                   overwrite = TRUE)
+
+
+# net use by type (#75) -------------------------------------------------------
+
+rm(share_cube, net_use_pyrethroid)
+invisible(gc())
 
 for (type in c("pbo", "dual_ai")) {
   share_cube <- share_raster(type_shares[[type]])
@@ -287,4 +254,6 @@ for (type in c("pbo", "dual_ai")) {
   terra::writeRaster(net_use_type,
                      sprintf("data/clean/net_use_%s_cube.tif", type),
                      overwrite = TRUE)
+  rm(share_cube, net_use_type)
+  invisible(gc())
 }

@@ -10,6 +10,15 @@ bioassay_columns <- c(
   "insecticide_type", "concentration", "test_type", "mosquito_number",
   "mortality_adjusted", "synergist", "intensity"
 )
+# IDs for the rows of a raw table: a hash of the row, numbered within identical
+# rows
+row_ids <- function(raw) {
+  row_hash <- apply(raw, 1, function(row) {
+    substr(rlang::hash(paste(row, collapse = "|")), 1, 12)
+  })
+  paste0(row_hash, "-", ave(seq_along(row_hash), row_hash, FUN = seq_along))
+}
+
 numeric_bioassay_columns <- c("latitude", "longitude", "year_start",
                               "year_end", "month",
                               "concentration", "mosquito_number",
@@ -24,11 +33,7 @@ numeric_bioassay_columns <- c("latitude", "longitude", "year_start",
 read_bioassay_source <- function(spec) {
   raw <- spec$keep(spec$read())
   if (!"record_id" %in% names(spec$columns)) {
-    row_hash <- apply(raw, 1, function(row) {
-      substr(rlang::hash(paste(row, collapse = "|")), 1, 12)
-    })
-    raw$record_id <- paste0(row_hash, "-", ave(seq_along(row_hash), row_hash,
-                                                FUN = seq_along))
+    raw$record_id <- row_ids(raw)
     spec$columns <- c(spec$columns, record_id = "record_id")
   }
   out <- raw %>%

@@ -44,8 +44,6 @@ source("R/fit_validation_fold.R")
 settings <- do.call(dynamical_mcmc_settings, setting_overrides)
 
 # find the requested fold
-before <- NULL
-before_years <- NULL
 experiment_label <- experiment_name
 stopifnot(experiment_name %in% validation_experiments)
 if (experiment_name == "spatial_interpolation") {
@@ -65,10 +63,6 @@ if (experiment_name == "spatial_interpolation") {
   fold <- temporal_forecasting_folds[[fold_name]]
   training <- fold$training
   test <- fold$test
-  # predictions in the before window are needed for the change-based score, and
-  # can only be requested at fitting time
-  before <- fold$before
-  before_years <- fold$before_years
   # Each origin is scored as its own experiment: pooling a 2014 forecast with
   # a 2018 one would average over holdout windows whose true rates of decline
   # differ by a factor of two. The file name keeps the plain experiment name,
@@ -80,7 +74,7 @@ if (experiment_name == "spatial_interpolation") {
 
 # CV_DRAWS_DIR lets a smoke test write somewhere harmless, so a five-sample
 # wiring check cannot be mistaken for a fold and skipped later
-draws_dir <- Sys.getenv("CV_DRAWS_DIR", "outputs/cv_draws")
+draws_dir <- Sys.getenv("CV_DRAWS_DIR", draws_dir)
 destination <- file.path(draws_dir,
                          sprintf("dynamical__%s__%s.rds",
                                  experiment_name, fold_name))
@@ -88,6 +82,8 @@ destination <- file.path(draws_dir,
 # resume by file: a fold already on disk is not refitted, so the dispatcher can
 # be restarted without checking anything itself
 assays_destination <- assay_draws_file(destination)
+# the fold is saved before its assay draws, so a failure between the two
+# leaves a fold without them
 if (file.exists(destination) && !file.exists(assays_destination)) {
   stop(destination, " has no assay draws (", assays_destination, "); ",
        "delete it to refit")
@@ -110,7 +106,6 @@ elapsed <- system.time(
   fit <- fit_fold(
     train_df = training,
     test_df = test,
-    before_df = before,
     x_cell_years = x_cell_years,
     cell_years_index = cell_years_index,
     df = df,
@@ -166,7 +161,7 @@ cat(sprintf(paste("%s | saved. p ESS median %.0f, rho ESS median %.0f,",
 
 # the logit draws at the assays, for the two-stage folds, saved second so a
 # failure here leaves the fold
-assays <- fold_assay_draws(fold, training, before_years, df = df,
+assays <- fold_assay_draws(fold, training, df = df,
                            x_cell_years = x_cell_years,
                            cell_years_index = cell_years_index,
                            classes_index = classes_index, types = types)

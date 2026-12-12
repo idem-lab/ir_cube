@@ -31,8 +31,8 @@
 # replicate-based estimate, rather than at its own fitted value. Letting each
 # model choose made coverage a comparison of dispersion rather than of
 # prediction: a model can look calibrated by being vague, and the intercept null
-# reached nominal coverage that way. The dispersion each model's own residuals
-# imply is reported separately, in cv_rho_comparison.csv.
+# reached nominal coverage that way. The dispersion each model fitted is
+# printed separately, against the external estimate.
 #
 # Scores are also computed on pooled groups of assays. A single bioassay is a
 # noisy measurement of the population fraction the model is predicting, so
@@ -98,24 +98,14 @@ summaries <- lapply(
 )
 summaries <- bind_rows(summaries)
 
-# Variance in the population fraction that each model explains, anchored on the
-# intercept null and on the noise floor: 0 is the no-information baseline, 1 is
-# as good as bioassay noise allows. The anchor was previously the nearest
-# neighbour null, which pinned an informative baseline at zero by construction
-# and hid that it is itself worse than a global per-insecticide mean under
-# spatial extrapolation (#12 review).
-#
-# `excess` is reported alongside every ratio: it is mean squared error above the
-# noise floor in absolute mortality-squared units, so the conclusion does not
-# rest entirely on the floor. `rms_p` is its square root, an error in the
+# `excess` is mean squared error above the noise floor, in absolute
+# mortality-squared units. `rms_p` is its square root, an error in the
 # population fraction itself.
 summaries <- summaries %>%
-  group_by(experiment) %>%
   mutate(
     excess = mse - mse_floor,
     rms_p = sqrt(pmax(excess, 0))
-  ) %>%
-  ungroup()
+  )
 
 write.csv(summaries, "outputs/cv_summary.csv", row.names = FALSE)
 
@@ -188,9 +178,7 @@ reliability_checks <- bind_rows(lapply(scored, function(entry) {
          beyond_ppc = gap < ppc_lower | gap > ppc_upper)
 
 # and the same envelope carried onto the pooled bins the figure draws, each
-# fold weighted by its held-out records. An analytic envelope also used to sit
-# on this table; it conditioned on the prediction being the truth, so it could
-# not express posterior uncertainty, and reliability_envelope() is gone with it.
+# fold weighted by its held-out records.
 reliability <- reliability %>%
   left_join(
     reliability_checks %>%
@@ -203,8 +191,6 @@ reliability <- reliability %>%
 stopifnot(!anyNA(reliability$ppc_lower))
 
 write.csv(reliability, "outputs/cv_reliability.csv", row.names = FALSE)
-write.csv(reliability_checks, "outputs/cv_reliability_ppc.csv",
-          row.names = FALSE)
 
 cat("\nreliability against the model's own posterior predictive envelope",
     "(lowest and highest predicted decile):\n")
@@ -221,15 +207,12 @@ print(reliability_checks %>%
 # pooled by country, year and insecticide (aggregate_fold())
 aggregated <- bind_rows(
   unname(lapply(scored, function(entry) {
-    with_fold_stream(entry$fold$file, "aggregate",
-                     aggregate_fold(entry, grouping = "country_year"))
+    with_fold_stream(entry$fold$file, "aggregate", aggregate_fold(entry))
   }))
 )
 
-write.csv(aggregated, "outputs/cv_aggregate.csv", row.names = FALSE)
-
 aggregate_summary <- aggregated %>%
-  group_by(grouping, experiment, model) %>%
+  group_by(experiment, model) %>%
   summarise(
     groups = n(),
     mean_assays = mean(n_assays),
@@ -237,7 +220,7 @@ aggregate_summary <- aggregated %>%
     mean_pit = mean(pit),
     # the pooled map
     bias = mean(map - observed),
-    rmse = rmse(observed, map),
+    rmse = sqrt(mse(observed, map)),
     .groups = "drop"
   )
 
@@ -246,17 +229,11 @@ print(aggregate_summary %>%
         mutate(across(where(is.numeric), ~ round(.x, 3))) %>%
         as.data.frame())
 
-write.csv(aggregate_summary, "outputs/cv_aggregate_summary.csv",
-          row.names = FALSE)
 
+# sampling diagnostics -------------------------------------------------------
 
-# the model's overdispersion against the external estimate ------------------
-
-# a fitted overdispersion larger than the replicate-based estimate would mean
-# the model is absorbing process misfit into the observation process, which
-# would also show as over-coverage
-# sampling diagnostics per fold, so that the convergence caveat travels with
-# the results. Null model folds are analytic and have none
+# per fold, so that the convergence caveat travels with the results. Null
+# model folds are analytic and have none
 sampling_diagnostics <- bind_rows(lapply(scored, function(entry) {
   fold <- entry$fold
   if (is.null(fold$ess_p)) return(NULL)
@@ -275,8 +252,6 @@ sampling_diagnostics <- bind_rows(lapply(scored, function(entry) {
 }))
 
 if (nrow(sampling_diagnostics) > 0) {
-  write.csv(sampling_diagnostics, "outputs/cv_sampling_diagnostics.csv",
-            row.names = FALSE)
   cat("\nsampling diagnostics:\n")
   print(sampling_diagnostics %>%
           mutate(across(where(is.numeric), ~ round(.x, 3))) %>%
@@ -284,6 +259,11 @@ if (nrow(sampling_diagnostics) > 0) {
 }
 
 
+# the model's overdispersion against the external estimate ------------------
+
+# a fitted overdispersion larger than the replicate-based estimate would mean
+# the model is absorbing process misfit into the observation process, which
+# would also show as over-coverage
 rho_comparison <- bind_rows(lapply(scored, function(entry) {
   entry$scores %>%
     select(model, experiment, fold, insecticide_type, insecticide_class,
@@ -296,54 +276,8 @@ rho_comparison <- bind_rows(lapply(scored, function(entry) {
   summarise(rho_fitted = mean(rho_fitted), .groups = "drop")
 rho_comparison$rho_external <- rho_for_record(rho_comparison, rho_source)
 
-write.csv(rho_comparison, "outputs/cv_rho_comparison.csv", row.names = FALSE)
-
 cat("\nfitted against externally estimated overdispersion:\n")
 print(rho_comparison %>%
         mutate(across(where(is.numeric), ~ round(.x, 3))) %>%
         as.data.frame())
 
-
-# per fold and per year ----------------------------------------------------
-
-# The pooled numbers hide which folds carry the result, and master reported a
-# per-country and a per-lead-year breakdown that the first version of this
-# pipeline dropped. `excess` is again mean squared error above the noise floor.
-# A per-group share of the intercept null's excess used to sit here too; it was
-# the intercept-referenced, floor-corrected variance explained under another
-# name, and validation_skill.R carries the one definition of that (#12
-# review). by_group() is in validation_scoring.R.
-
-by_fold <- by_group(all_scores, fold)
-write.csv(by_fold, "outputs/cv_by_fold.csv", row.names = FALSE)
-
-cat("\nby fold:\n")
-print(by_fold %>%
-        select(experiment, fold, model, n, bias, coverage_95, excess) %>%
-        mutate(across(where(is.numeric), ~ round(.x, 3))) %>%
-        as.data.frame())
-
-by_year <- by_group(
-  all_scores %>% filter(startsWith(experiment, "temporal_forecasting")),
-  year
-)
-write.csv(by_year, "outputs/cv_by_year.csv", row.names = FALSE)
-
-if (nrow(by_year) > 0) {
-  cat("\nforecasting, by lead year:\n")
-  print(by_year %>%
-          select(experiment, year, model, n, mean_observed,
-                 mean_predicted, bias, mean_pit, excess) %>%
-          mutate(across(where(is.numeric), ~ round(.x, 3))) %>%
-          as.data.frame())
-}
-
-
-# uncertainty --------------------------------------------------------------
-
-# The paired pixel-cluster bootstrap on excess MSE that used to sit here is
-# gone with the intercept-null skill metric it supported. cluster_bootstrap()
-# (validation_scoring.R) is the one bootstrap and validation_skill.R the one
-# definition of variance explained; two of each, differing in reference and in floor treatment, was the confusion the
-# review objected to. It also pivoted models wide on value columns, which would
-# have collapsed genuinely duplicate assays had any two matched exactly.

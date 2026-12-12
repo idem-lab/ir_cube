@@ -68,15 +68,29 @@ ir_mapper_extract_columns <- c(record_id = "Bioassay ID",
                                mosquito_number = "No. mosquitoes tested",
                                mortality_adjusted = "Percent mortality")
 
+# Vector Atlas comes in two downloads: the full data of 2025-07-21, and that
+# of 2026-11-03, which holds the studies abstracted since and revised records
+# of some earlier studies. Every record of a study in the later download
+# replaces that study's records in the earlier one. Records with bioassay data
+# are those with phenotypic data, alone or with genotypic data ("both").
+#
 # Vector Atlas cites a study by DOI, so we build a citation from its author and
 # publication year columns. These sometimes vary within a study (a fill-down
 # error gives one study a year per record, 2014 to 2031), so we take the most
-# common, and the earliest of equally common years.
+# common, and the earliest of equally common years. Record IDs (row_ids()) are
+# made in each download, from its own columns. The later download mixes
+# encodings: text that isn't valid UTF-8 is Windows-1252.
 read_vector_atlas <- function() {
-  va <- read_csv("data/raw/VA_FULL_DATA_20250721.csv",
-                 col_types = cols(.default = "c")) %>%
-    filter(insecticide_resistance_data == "phenotypic")
-  study_citations <- va %>%
+  read_va <- function(file) {
+    read_csv(file, col_types = cols(.default = "c")) %>%
+      filter(insecticide_resistance_data %in% c("phenotypic", "both")) %>%
+      mutate(across(everything(), ~ if_else(validUTF8(.x), .x,
+                                           iconv(.x, "windows-1252", "UTF-8"))))
+  }
+  later <- read_va("data/raw/va.new.COMBINED_20261103.csv")
+  earlier <- read_va("data/raw/VA_FULL_DATA_20250721.csv") %>%
+    filter(!source_id %in% later$source_id)
+  study_citations <- bind_rows(earlier, later) %>%
     count(source_id, author, publication_year, article_title,
           journal_title) %>%
     arrange(source_id, desc(n), publication_year) %>%
@@ -84,8 +98,10 @@ read_vector_atlas <- function() {
     transmute(source_id,
               citation = paste0(author, " (", publication_year, ") ",
                                 article_title, ". ", journal_title, "."))
-  va %>%
-    left_join(study_citations, by = "source_id")
+  list(earlier, later) %>%
+    map(~ left_join(.x, study_citations, by = "source_id") %>%
+          mutate(record_id = row_ids(.))) %>%
+    bind_rows()
 }
 
 # each source: its database, how to read it, its own filters, and its columns.
@@ -125,7 +141,7 @@ sources <- list(
                 mosquito_number = "mosquitoes_tested_n",
                 mortality_adjusted = "percent_mortality",
                 synergist = "synergist_tested",
-                intensity = "intensity_multiplier")
+                intensity = "intensity_multiplier", record_id = "record_id")
   ),
   list(
     source = "mtm_dis",

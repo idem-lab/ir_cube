@@ -35,48 +35,42 @@ Running order of scripts:
     rho per insecticide, which the two-stage model and the
     cross-validation read
 13. fig_bioassay_variability.R
-14. fit_model_glm.R
-15. fit_model.R
-16. drop_stuck_chains.R: leaves out the full fit’s stuck chains
-17. summarise_posterior.R
-18. illustrate_validation.R
-19. mtm_ir_explore.R
-20. ploidy_demo.R
-21. predict.R
-22. two_stage_maps.R: `prepare`, `fit` 1-9, `map` for the six types not
+14. fit_model.R
+15. drop_stuck_chains.R: leaves out the full fit’s stuck chains
+16. summarise_posterior.R
+17. predict.R
+18. two_stage_maps.R: `prepare`, `fit` 1-9, `map` for the six types not
     in LLINs and `llin_effective`, then `figures`
     (`doc/two_stage_plan.md`). The figure scripts below that show
     predictions read its outputs
-23. check_mode_shift.R: the second stage’s one-step shift against exact
+19. check_mode_shift.R: the second stage’s one-step shift against exact
     refits
-24. in_sample_calibration.R: in-sample coverage, for
+20. in_sample_calibration.R: in-sample coverage, for
     fig_predictive_validation.R
-25. the cross-validation: `doc/cv_run_plan.md`, section 3
-26. summarise_model_fit.R
-27. fig_fit_subset.R
-28. visualise_colony_net_bioassay.R
-29. visualise_data.R
-30. fig_admin_maps.R
-31. fig_baseline_susceptibility.R
-32. fig_bioassay_maps.R
-33. fig_covariate_effects.R
-34. fig_covariate_maps.R
-35. fig_data_distribution.R
-36. fig_internal_validation.R
-37. fig_ir_maps.R
-38. fig_ir_map_2025.R
-39. fig_ir_map_2000_2030.R
-40. fig_ento_epi_impact.R: Fig. 5, as part of `R/run_fig5.sh`, which
+21. the cross-validation: `doc/cv_run_plan.md`, section 3
+22. summarise_model_fit.R
+23. fig_fit_subset.R
+24. visualise_colony_net_bioassay.R
+25. fig_admin_maps.R
+26. fig_baseline_susceptibility.R
+27. fig_bioassay_maps.R
+28. fig_covariate_effects.R
+29. fig_covariate_maps.R
+30. fig_data_distribution.R
+31. fig_ir_maps.R
+32. fig_ir_map_2025.R
+33. fig_ir_map_2000_2030.R
+34. fig_ento_epi_impact.R: Fig. 5, as part of `R/run_fig5.sh`, which
     first makes its effectiveness curves from the hut-trial model and
     the transmission simulations. Draws from the two-stage posterior (6
     h and 23 GB in one process; preload OpenBLAS, as for
     `two_stage_maps.R`)
-41. fig_epi_impact_supplement.R, after `R/run_fig5.sh`: also the stages
+35. fig_epi_impact_supplement.R, after `R/run_fig5.sh`: also the stages
     `classes_2025`, `symons_conversion` (which needs MAP’s files, below)
     and `symons`
-42. fig_temporal_preds_data.R
-43. fig_temporal_preds_net_use.R
-44. paper_statistics.R: the paper’s numbers, after all of the above
+36. fig_temporal_preds_data.R
+37. fig_temporal_preds_net_use.R
+38. paper_statistics.R: the paper’s numbers, after all of the above
 
 The scripts that report numbers for the paper also write them to
 `outputs/paper_statistics/` and `outputs/epi_impact/`, which are not

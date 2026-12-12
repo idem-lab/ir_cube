@@ -1,47 +1,38 @@
 # Sub-national spatial block folds for cross-validation.
 #
-# Leave-one-country-out confounds spatial prediction with the country initial
-# condition: a held-out country's `init_country_raw` has no data, reverts to the
-# region prior, and that error is then amplified through 15-29 years of
-# deterministic selection. Empirically the held-out bias across the six national
-# folds correlates with the fitted country effect at r = -0.94. So those folds
-# measure the difficulty of an entirely unsampled country, which is not a
-# situation the deployed model faces.
+# Holding out whole countries would confound spatial prediction with the
+# country initial condition: a held-out country's `init_country_raw` has no
+# data, reverts to the region prior, and that error is then amplified through
+# 15-29 years of deterministic selection. That measures the difficulty of an
+# entirely unsampled country, which is not a situation the deployed model
+# faces.
 #
-# Holding out blocks *within* each country instead leaves two thirds of every
-# country's records in training, so every country intercept stays identified and
-# the test isolates spatial prediction.
+# Holding out blocks *within* each country instead leaves most of every
+# country's records in training, so every country intercept stays identified
+# and the test isolates spatial prediction.
 #
-# Only the countries already selected for the national folds are split.
-# Those were chosen by a criterion that matters here too — more than ten
-# bioassays of every one of the nine insecticide types since 2010 — and keeping
-# to them buys three things. The block experiment becomes directly comparable
-# with the national one, differing in exactly the intended respect and no other:
-# same countries, same insecticide coverage, and only whether the country's
-# initial condition is identified. The held-out set keeps a controlled mix of
+# Only the countries with more than ten bioassays of every one of the nine
+# insecticide types since 2010 are split (countries_to_validate, in
+# validation_folds.R). The held-out set then keeps a controlled mix of
 # insecticides, rather than becoming a weighted average over whatever the thin
-# countries happen to hold. And each fold trains on 88% of the data rather than
-# 67%, which is much closer to the production fit, so the result transfers to
-# the deployed model more directly. Splitting all 34 data-bearing countries
-# would cost the same three fits and buy precision that is not the binding
-# constraint: the differences are already determined to a standard error of
-# 0.003 to 0.006 in excess mean squared error.
+# countries happen to hold, and each fold trains on most of the data, close to
+# the production fit.
 #
 # Every other country stays wholly in the training set of every fold, as do the
-# other two blocks of each split country, so every country intercept is
-# identified in every fold. That is the whole purpose of blocking rather than
-# holding out countries.
+# other blocks of each split country, so every country intercept is identified
+# in every fold. That is the whole purpose of blocking rather than holding out
+# countries.
 #
 # Requirements on the blocks, in priority order: each is one contiguous region;
-# the three are large and even in area; and each carries at least a floor number
+# they are large and even in area; and each carries at least a floor number
 # of bioassays. Area comes before record balance deliberately — see the note on
 # the objective below. No buffer is applied: the blocks are large enough that a
 # few cells near a boundary cannot carry the result, and a buffer would remove
 # training records from exactly the countries whose intercepts this design
 # exists to keep identified.
 #
-# Sourcing this file defines `spatial_blocks`, a list of three training and test
-# pairs. Running it as a script also writes the diagnostics table and the maps.
+# Sourcing this file defines `spatial_blocks`, a list of n_blocks training and
+# test pairs. Running it as a script also writes the diagnostics table and the maps.
 
 source("R/validation_folds.R")
 
@@ -60,11 +51,11 @@ suppressMessages({
 if (!exists("n_blocks")) {
   n_blocks <- 2
 }
-# the countries to split: the same countries the national folds held out
-# (five with the current data), chosen in validation_folds.R as those with
-# more than ten bioassays of every insecticide type since 2010
+# the countries to split, chosen in
+# validation_folds.R as those with more than ten bioassays of every
+# insecticide type since 2010
 countries_to_block <- countries_to_validate
-# a country still needs enough cells to make three regions that are meaningfully
+# a country still needs enough cells to make blocks that are meaningfully
 # regions, checked rather than assumed
 min_cells_per_country <- 12
 min_records_per_country <- 40
@@ -105,34 +96,34 @@ cells$north <- st_coordinates(projected)[, 2]
 #
 # Balancing the record counts instead does not give usable blocks. Bioassay
 # effort is wildly uneven in space — Kenya holds most of its records in one
-# cluster west of Lake Victoria — so cutting at the record terciles puts one
-# boundary straight through the densest cluster, and the block that gets a third
-# of the records occupies a tiny area. The result is short separations exactly
-# where most of the data is. Cutting at the *area* terciles instead lets a dense
-# cluster sit whole inside one block, which both keeps the blocks large and
-# lengthens the separation for the two sparse blocks, at the cost of an uneven
-# split of the records between folds. Every record is still held out exactly
+# cluster west of Lake Victoria — so cutting at the record quantiles puts a
+# boundary straight through the densest cluster, and a block that gets its
+# share of the records occupies a tiny area. The result is short separations
+# exactly where most of the data is. Cutting at the *area* quantiles instead
+# lets a dense cluster sit whole inside one block, which both keeps the blocks
+# large and lengthens the separation for the sparse blocks, at the cost of an
+# uneven split of the records between folds. Every record is still held out exactly
 # once, so nothing is lost overall; only the per-fold record counts differ.
 #
 # Area is the number of land cells of the mask that fall in the block, not the
 # convex hull of its data-bearing cells: the cut is applied to every land cell
-# of the country, so the three areas are directly comparable and sum to the
+# of the country, so the areas are directly comparable and sum to the
 # country. The floor on records stops a block being so empty that its fold
 # cannot be scored.
 #
 # Maximising the smallest block's area is what "large and even" means here,
-# since the three areas sum to the country: a cut that makes one block small
+# since the areas sum to the country: a cut that makes one block small
 # necessarily makes another large.
 
 # Two families of contiguous partition, both parameterised by where along a
-# one-dimensional ordering the two cuts fall.
+# one-dimensional ordering the cuts fall.
 #
-# Slabs: project onto a direction and cut across it. Three bands, each spanning
+# Slabs: project onto a direction and cut across it. Bands, each spanning
 # the country's full width in the perpendicular direction.
 #
 # Sectors: take the bearing from the country's area centroid and cut on that.
-# Three wedges meeting at the centre. For a compact country these are fatter
-# than any slab, at the cost of cells near the centre being close to two other
+# Wedges meeting at the centre. For a compact country these are fatter
+# than any slab, at the cost of cells near the centre being close to the other
 # blocks, so which family wins is left to the objective.
 slab_ordering <- function(east, north, angle) {
   radians <- angle * pi / 180
@@ -320,12 +311,10 @@ block_of_cell <- setNames(cell_blocks$block, cell_blocks$cell)
 df_blocked <- df %>%
   mutate(block = block_of_cell[as.character(cell)])
 
-# Test sets are restricted to `test_min_year` and later, as the national folds
-# are, so the two experiments are scored on the same era of data. Records at a
-# held-out cell from before that year are dropped from the experiment rather
-# than returned to training, which is also what the national folds do with
-# pre-2010 records of a held-out country: putting them back would place the same
-# pixel in both sets.
+# Test sets are restricted to `test_min_year` and later, as the interpolation
+# fold's are. Records at a held-out cell from before that year are dropped from
+# the experiment rather than returned to training: putting them back would
+# place the same pixel in both sets.
 spatial_blocks <- lapply(seq_len(n_blocks), function(this_block) {
   held_out <- !is.na(df_blocked$block) & df_blocked$block == this_block
   list(

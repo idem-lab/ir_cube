@@ -21,8 +21,8 @@
 # change (the last section), and writes it to
 # outputs/paper_statistics/worse_than_no_change.csv (not committed).
 #
-# Reads outputs/full_fit_maps_at_assays.csv. Writes outputs/cv_change_pairs.csv
-# (one row per target pair) and outputs/cv_change_skill.csv (the bars).
+# Reads outputs/full_fit_maps_at_assays.csv. Writes outputs/cv_change_skill.csv
+# (the bars).
 
 source("R/validation_skill.R")
 source("R/validation_folds.R")
@@ -122,13 +122,6 @@ with(counts, cat(sprintf(paste(
   "%i pixel-insecticides in %i pixels; median gap %g years\n"),
   n_pairs, min_gap, 100 * share_of_all_pairs, pixel_insecticides,
   pixels, median_gap)))
-
-write.csv(pairs %>% select(cut, cell, insecticide_type, year_b,
-                           year_a, gap, died_b, mosquito_number_b,
-                           died_a, mosquito_number_a,
-                           rate, floor, in_sample, w_in_sample,
-                           starts_with("full_")),
-          "outputs/cv_change_pairs.csv", row.names = FALSE)
 
 
 # the bars --------------------------------------------------------------------------

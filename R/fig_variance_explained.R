@@ -22,10 +22,6 @@
 # against no change, for pairs of single bioassays at one pixel,
 # R/validation_change.R), predicted by the full-data fit and by 1-3
 # independent bioassays or pairs at the location.
-#
-# Also the per-insecticide breakdown of B and C
-# (outputs/cv_level_skill_by_insecticide.csv, R/validation_level.R), in the
-# same encoding.
 source("R/packages.R")
 
 suppressMessages({
@@ -251,84 +247,7 @@ ggsave("figures/CV_in_sample_pooled.png", pooled_figure, width = 7.5,
        height = 3.6 * sum(100 - pooled_floors) / 100, dpi = 300, bg = "white")
 
 
-# per insecticide, B and C -----------------------------------------------------------
-
-# One panel per experiment, the insecticides grouped by class as in
-# fig_ir_maps.R. Only cells where the comparison can be read are drawn (the
-# `shown` rule in validation_level.R: ceiling >= 50% and 95% intervals
-# narrower than 100 points); the rest, and why, are in the csv.
-by_insecticide_all <- read.csv("outputs/cv_level_skill_by_insecticide.csv")
-by_insecticide <- by_insecticide_all %>% filter(shown)
-
-experiment_labels <- c(B = "B) Interpolation", C = "C) Extrapolation")
-insecticide_class_order <- c(
-  "Alpha-cypermethrin", "Deltamethrin", "Lambda-cyhalothrin", "Permethrin",
-  "Fenitrothion", "Malathion", "Pirimiphos-methyl",
-  "DDT", "Bendiocarb")
-present <- unique(by_insecticide$insecticide_type)
-stopifnot(setequal(present, intersect(insecticide_class_order, present)))
-insecticide_levels <- intersect(insecticide_class_order, present)
-insecticide_bars <- c("nearest", "dynamical", "two_stage")
-
-insecticide_data <- by_insecticide %>%
-  filter(bar %in% insecticide_bars) %>%
-  mutate(offset = match(bar, insecticide_bars),
-         position = match(insecticide_type, insecticide_levels) +
-           (offset - 2) * 0.28,
-         experiment = factor(experiment_labels[panel],
-                             levels = experiment_labels)) %>%
-  # A bar whose estimate is below zero gets no colour: on this axis its
-  # interval would show above zero with no rule in it, as though the estimate
-  # lay inside it. Plain grey says what is meant, that it explains none of the
-  # variance; the values are in the csv
-  mutate(across(c(lower, upper),
-                ~ ifelse(estimate > 0, .x, 0)),
-         estimate = pmax(estimate, 0))
-
-by_type_figure <- ggplot(insecticide_data) +
-  skill_bar_layers(insecticide_data, width = 0.24) +
-  facet_wrap(~ experiment, ncol = 1) +
-  scale_x_continuous(breaks = seq_along(insecticide_levels),
-                     labels = gsub("-", "-\n", insecticide_levels),
-                     expand = expansion(add = 0.1)) +
-  scale_y_continuous(breaks = seq(0, 100, 25),
-                     expand = expansion(add = 0)) +
-  coord_cartesian(ylim = c(0, 100)) +
-  labs(x = NULL, y = "% of variance explained") +
-  base_theme +
-  theme(axis.text.x = element_text(size = 7.5),
-        panel.spacing.y = unit(14, "pt"))
-
-# a key for the bar colours as well as the parts, since the bars are not
-# labelled one by one
-colour_key <- ggplot(tibble(bar = insecticide_bars,
-                            x = seq_along(insecticide_bars))) +
-  geom_tile(aes(x = x, y = 1, fill = bar), width = 0.12, height = 0.6) +
-  geom_text(aes(x = x + 0.1, y = 1, label = bar_labels[bar]), hjust = 0,
-            size = 3.3) +
-  scale_fill_manual(values = bar_colours, guide = "none") +
-  coord_cartesian(xlim = c(0.8, 4), ylim = c(0, 2)) +
-  theme_void()
-
-by_type_with_key <- by_type_figure /
-  (colour_key + skill_key(swatch_bar = "dynamical") +
-     plot_layout(widths = c(1, 1.3))) +
-  plot_layout(heights = c(7, 2))
-
-ggsave("figures/CV_variance_explained_by_insecticide.png", by_type_with_key,
-       width = 10, height = 7.7, dpi = 300, bg = "white", limitsize = FALSE)
-
-shown_cells <- by_insecticide_all %>% distinct(panel, insecticide_type, shown)
-cat("\nper-insecticide panels: ", sum(shown_cells$shown), " cells shown of ",
-    nrow(shown_cells), "\n", sep = "")
-
-saveRDS(list(main = main, in_sample_pooled = pooled_figure,
-             by_insecticide = by_type_with_key, bars = bars,
-             by_insecticide_data = by_insecticide_all),
-        "outputs/figure_variance_explained.RDS")
-
 cat("written:\n",
     " figures/CV_variance_explained.png\n",
     " figures/CV_variance_explained_of_ceiling.png\n",
-    " figures/CV_in_sample_pooled.png\n",
-    " figures/CV_variance_explained_by_insecticide.png\n", sep = "")
+    " figures/CV_in_sample_pooled.png\n", sep = "")

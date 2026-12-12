@@ -1,11 +1,12 @@
-# Checks on R/validation_functions.R, run against simulated data where the
-# truth is known. These verify that the beta-binomial primitives are correct,
+# Checks on R/validation_functions.R and the coverage of
+# R/validation_scoring.R (expected_coverage()), run against simulated data where
+# the truth is known. These verify that the beta-binomial primitives are correct,
 # and that the calibration metrics behave as intended: flat for a model whose
 # predictive distribution is the data-generating one, and deviating in the
 # expected direction for models that are biased, overconfident or
 # underconfident.
 
-source("R/validation_functions.R")
+source("R/validation_scoring.R")
 
 set.seed(2026 - 8 - 31)
 
@@ -91,14 +92,16 @@ results <- lapply(
   function(candidate) {
     summary <- ppd_summary(died, mosquito_number, candidate$p, candidate$rho)
     pit <- ppd_pit(summary, n_rep = 20)
-    coverage <- coverage_curve(pit, levels = c(0.5, 0.95))
+    coverage <- function(level) {
+      mean(expected_coverage(summary$cdf_below, summary$pmf_at, level))
+    }
     data.frame(
       mean_pit = mean(pit),
-      coverage_50 = coverage$empirical[1],
-      coverage_95 = coverage$empirical[2],
+      coverage_50 = coverage(0.5),
+      coverage_95 = coverage(0.95),
       cvm = pit_statistic(pit),
       elpd = mean(summary$log_score),
-      mse = mean((summary$observed - summary$predicted) ^ 2)
+      mse = mse(summary$observed, summary$predicted)
     )
   }
 )
