@@ -197,7 +197,7 @@ df_most_sampled %>%
     limits = c(0, 1)
   ) +
   scale_x_continuous(
-    limits = c(0, 2)
+    limits = c(-0.5, 2.5)
   ) +
   scale_fill_manual(
     values = fill_values,
