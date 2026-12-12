@@ -86,12 +86,12 @@ ir_change_fig <- ggplot() +
     midpoint = 0,
     na.value = "transparent"
   ) +
-  labs(fill = "Change in susceptibility") +
+  labs(fill = "Change in<br>bioassay<br>mortality") +
   theme_ir_maps() +
   theme(
     plot.margin = unit(rep(0, 4), "cm"),
     legend.position = "inside",
-    legend.position.inside = c(0.85, 0.25)
+    legend.position.inside = c(0.835, 0.25)
   )
 
 # save the plot
