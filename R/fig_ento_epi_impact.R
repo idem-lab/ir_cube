@@ -10,9 +10,12 @@
 #                                  the hut model pinned at the 2.5th (A) and
 #                                  97.5th (B) percentiles of the break-even
 #                                  difference
-# The numbers for the text are printed after the panels' data; the maps' class
-# shares are written to temporary/hut_model/fig5/class_shares.csv, for the tornado, with
-# a copy in outputs/epi_impact/.
+# The numbers for the text are printed after the panels' data, and written to
+# outputs/epi_impact/ (fig5_panel_a.csv, fig5_panel_c.csv,
+# fig5_net_use_2024.csv, fig5_delivery_cost.csv; not committed); the fraction
+# of the population at risk in each of the maps' classes is written to
+# temporary/hut_model/fig5/class_shares.csv, for the tornado, with a copy in
+# outputs/epi_impact/.
 
 
 # load packages and functions
@@ -597,6 +600,19 @@ map_classes <- lapply(map_variants, function(variant) {
 
 
 # numbers for the text --------------------------------------------------------
+
+# the numbers behind panels A and C each year, net use in 2024 by type, and
+# the delivery cost, written to outputs/epi_impact/ (not committed) as well as
+# printed below
+write_step(panel_data$a, "fig5_panel_a.csv", "fig5", epi_dir("outputs"))
+write_step(panel_data$c, "fig5_panel_c.csv", "fig5", epi_dir("outputs"))
+write_step(tibble(net_type = names(region_shares$use_shares_2024),
+                  use_fraction_2024 = unname(region_shares$use_shares_2024)),
+           "fig5_net_use_2024.csv", "fig5", epi_dir("outputs"))
+write_step(tibble(delivery = delivery, delivery_low = delivery_costs[["low"]],
+                  delivery_high = delivery_costs[["high"]],
+                  break_even = break_even),
+           "fig5_delivery_cost.csv", "fig5", epi_dir("outputs"))
 
 # percentages: a mean with its credible interval
 with_interval <- function(mean, lower, upper) {

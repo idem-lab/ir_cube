@@ -10,12 +10,24 @@
 #       the sensitivity tornado (after R/fig_ento_epi_impact.R)
 #   Rscript R/fig_epi_impact_supplement.R sensitivity_maps
 #       the maps under two tornado items (after tornado)
+#   Rscript R/fig_epi_impact_supplement.R classes_2025
+#       ITN use and countries by class of Fig. 5D's map (after
+#       R/fig_ento_epi_impact.R)
+#   Rscript R/fig_epi_impact_supplement.R symons_conversion
+#       Symons et al.'s relative effectiveness on clinical incidence, by MAP's
+#       route (R/symons_incidence.R; needs MAP's files, data/raw/map_incidence)
+#   Rscript R/fig_epi_impact_supplement.R symons
+#       relative cases averted against k, with Churcher et al.'s nets and
+#       Symons et al. (after R/net_sim_emulator.R curves,
+#       R/fig_ento_epi_impact.R, tornado, which saves the curves of Churcher
+#       et al.'s nets, and symons_conversion)
 source("R/net_sim_functions.R")
 suppressMessages(library(tidyverse))
 args <- commandArgs(trailingOnly = TRUE)
 stage <- args[1]
 stopifnot(
-  stage %in% c("net_decay", "ratio_churcher", "tornado", "sensitivity_maps")
+  stage %in% c("net_decay", "ratio_churcher", "tornado", "sensitivity_maps",
+               "classes_2025", "symons_conversion", "symons")
 )
 
 # shared by the stages: the regions; each region's effectiveness curves
@@ -895,4 +907,358 @@ if (stage == "sensitivity_maps") {
     )
     cat("wrote", file, "\n")
   }
+}
+
+
+# ---- ITN use and countries by class ------------------------------------------
+# For each class of Fig. 5D's map (marginal over the hut-model draws) at
+# posterior probability 0.75 (pyrethroid-only: probability at least 0.75 that
+# pyrethroid-only nets are more cost-effective; dual-AI: at most 0.25;
+# uncertain: between), weighted by the population at risk in 2025 within the
+# limits of transmission as class_shares.csv is: the fraction of its
+# population at risk that did not use an ITN in 2025, 1 minus ITN use of any
+# type from MITN run 06 (data/clean/net_use_run06_cube.tif, layer nets_2025,
+# from the corrected 2025 layer, not padded; conventional ITNs count as whole
+# nets; 0 at the cells outside the net crop's 44 countries,
+# net_use_run06_filled.tif, whose fraction is printed); and the fraction that
+# lives in Nigeria, and in the Democratic Republic of the Congo. Also the five
+# classes among ITN users and non-users, among the non-users of the five
+# countries with the most of them, and ITN use each year 2000-2025, all
+# weighted by the population at risk in 2025 (below). Writes classes_2025.csv,
+# classes_by_itn_use_2025.csv, top_non_user_countries_2025.csv and
+# itn_use_by_year.csv to outputs/epi_impact/ (not committed). The classes are
+# Fig. 5's, rebuilt from its saved curves and map cells (as the tornado's
+# baseline) and checked against its class_shares.csv.
+if (stage == "classes_2025") {
+  suppressMessages(library(terra))
+  source("R/net_effectiveness.R")
+  source("R/cost_effective_maps.R")
+
+  cells <- fig5_cells()
+  points <- lapply(regions, function(region) {
+    curves <- read_curves(region)
+    draw_points(
+      select(curves$stratum_curves, stratum, prevalence, draw, k, e, e_d),
+      curves$break_even
+    )
+  })
+  classes <- cell_classes(cells, points$east, points$west)
+  rebuilt <- class_shares_table(cells, list(marginal = classes))
+  rendered <- read_rendered() %>% filter(map == "marginal")
+  stopifnot(max(abs(rebuilt$share -
+                      rendered$share[match(rebuilt$class, rendered$class)])) <
+              1e-9)
+
+  layer <- function(file) {
+    terra::values(rast(file)[["nets_2025"]], mat = FALSE)[cells$cell]
+  }
+  by_class <- tibble(
+    class = c("pyrethroid-only", "pyrethroid-only", "uncertain", "dual-AI",
+              "dual-AI")[classes],
+    people = cells$people,
+    use = layer("data/clean/net_use_run06_cube.tif"),
+    filled = layer("data/clean/net_use_run06_filled.tif") == 1,
+    country = as.character(terra::extract(
+      rast("data/clean/country_raster.tif"), cells$cell)$country_name)
+  )[cells$in_limits, ]
+  stopifnot(!anyNA(by_class$use))
+  # print a table rounded, and write it unrounded to outputs/epi_impact/
+  report_table <- function(table, file) {
+    write_csv(table, file.path(epi_dir("outputs"), file))
+    print(as.data.frame(mutate(table, across(where(is.double),
+                                             ~ round(.x, 1)))),
+          row.names = FALSE)
+  }
+  cat("\nClasses of Fig. 5D's map at posterior probability 0.75, 2025 (% of",
+      "the class's population at risk within the limits of transmission):\n")
+  options(width = 200)
+  report_table(
+    bind_rows(by_class, mutate(by_class, class = "all")) %>%
+      group_by(class) %>%
+      summarise(
+        population_at_risk_millions = sum(people) / 1e6,
+        no_itn = 100 * sum(people * (1 - use)) / sum(people),
+        outside_net_crop = 100 * sum(people[filled]) / sum(people),
+        nigeria = 100 * sum(people[country %in% "Nigeria"]) / sum(people),
+        dr_congo = 100 * sum(people[country %in% "DR Congo"]) / sum(people),
+        .groups = "drop"
+      ) %>%
+      arrange(match(class, c("dual-AI", "uncertain", "pyrethroid-only",
+                             "all"))),
+    "classes_2025.csv")
+
+  # the five classes (probability 0.9 and 0.75) among the people at risk who
+  # used an ITN in 2025 and those who did not (each cell's population at risk
+  # times its use, or one minus it); the five countries with the most people
+  # at risk not using an ITN, and the classes among the non-users of the first
+  # 1 to 5 of them together, with the fraction of all non-users they hold
+  by_class <- by_class %>%
+    mutate(class5 = factor(class_names[classes[cells$in_limits]],
+                           levels = class_names),
+           users = people * use, non_users = people * (1 - use))
+  percent_by_class <- function(data, weight) {
+    data %>%
+      group_by(class5, .drop = FALSE) %>%
+      summarise(people = sum(.data[[weight]]), .groups = "drop") %>%
+      mutate(percent = 100 * people / sum(people)) %>%
+      select(class5, percent) %>%
+      pivot_wider(names_from = class5, values_from = percent)
+  }
+  cat("\nThe five classes (% of the people at risk in 2025 within the limits",
+      "of transmission who used an ITN, and who did not):\n")
+  report_table(
+    bind_rows(
+      "used an ITN" = percent_by_class(by_class, "users"),
+      "did not" = percent_by_class(by_class, "non_users"),
+      .id = "group") %>%
+      mutate(people_millions = c(sum(by_class$users),
+                                 sum(by_class$non_users)) / 1e6,
+             .after = group),
+    "classes_by_itn_use_2025.csv")
+  top_countries <- by_class %>%
+    group_by(country) %>%
+    summarise(non_users = sum(non_users), .groups = "drop") %>%
+    arrange(desc(non_users)) %>%
+    slice_head(n = 5)
+  cat("\nThe five countries with the most people at risk not using an ITN in",
+      "2025, and the classes among the non-users of the first 1-5 together",
+      "(%; of_all_non_users: % of all non-users in those countries):\n")
+  report_table(
+    bind_rows(lapply(seq_len(nrow(top_countries)), function(n) {
+      countries <- top_countries$country[seq_len(n)]
+      in_set <- filter(by_class, country %in% countries)
+      tibble(added = countries[n],
+             non_users_millions = top_countries$non_users[n] / 1e6,
+             of_all_non_users = 100 * sum(in_set$non_users) /
+               sum(by_class$non_users)) %>%
+        bind_cols(percent_by_class(in_set, "non_users"))
+    })),
+    "top_non_user_countries_2025.csv")
+
+  # ITN use (any type) each year, weighted by the population at risk in 2025
+  # within the limits of transmission
+  use_cube <- rast("data/clean/net_use_run06_cube.tif")
+  weights <- cells$people[cells$in_limits]
+  at_cells <- cells$cell[cells$in_limits]
+  cat("\nITN use each year (%, weighted by the population at risk in 2025",
+      "within the limits of transmission):\n")
+  report_table(
+    tibble(year = as.integer(sub("^nets_", "", names(use_cube)))) %>%
+      mutate(itn_use = vapply(names(use_cube), function(name) {
+        use <- terra::values(use_cube[[name]], mat = FALSE)[at_cells]
+        100 * sum(weights * use) / sum(weights)
+      }, 0)),
+    "itn_use_by_year.csv")
+}
+
+# ---- Symons et al. on clinical incidence ------------------------------------
+# Symons et al.'s relative effectiveness of pyrethroid-only nets, converted from
+# the log-odds of PfPR to all-age clinical incidence by MAP's route
+# (R/symons_incidence.R: the Cameron et al. 2015 ensemble as MAP's
+# build.prev.inc() uses it), and averaged over the population at risk in
+# Africa in 2025 as our curves are (symons stage):
+#   - each map cell with a population at risk (population in 2025 times PfPR
+#     in 2000, at the cells with a susceptibility map, as Fig. 5 weights its
+#     cells): our PfPR in 2000 as its PfPR without nets, MAP's seasonality and
+#     baseline PfPR in 2000; cells grouped by PfPR and baseline rounded to 0.01
+#     and seasonality to 0.1;
+#   - nets at symons_use (43%, our runs' mean use);
+#   - 200 draws, each one of MAP's realisations of the ensemble and one draw of
+#     Symons et al.'s coefficients (independent normals), with MAP's cap (a
+#     cell above PfPR 0.596 takes the curve at 0.596);
+#   - each draw's curve the population-at-risk weighted mean over the cells.
+# Writes temporary/hut_model/fig5/symons_converted.rds (the curve's mean and
+# 95% interval at each k; no MAP inputs). About 10 minutes.
+if (stage == "symons_conversion") {
+  suppressMessages(library(terra))
+  source("R/functions.R")
+  source("R/symons_incidence.R")
+  n_draws <- 200
+
+  population <- c(rast("data/clean/pop_cube.tif"),
+                  rast("data/clean/pop_cube_future.tif"))
+  names(population) <- sub("^pop_", "", names(population))
+  pfpr_2000 <- rast("data/clean/pfpr_2000.tif")
+  at_risk <- terra::mask(population[["2025"]] * pfpr_2000,
+                         rast(ir_map_files("llin_effective", 2025)))
+  cells <- tibble(
+    people = terra::values(at_risk, mat = FALSE),
+    p0 = terra::values(pfpr_2000, mat = FALSE),
+    seasonality = terra::values(symons_seasonality, mat = FALSE),
+    baseline = terra::values(symons_baseline, mat = FALSE)
+  ) %>%
+    filter(!is.na(people), people > 0)
+  # cells MAP's layers don't cover are dropped
+  covered <- !is.na(cells$seasonality) & !is.na(cells$baseline)
+  cat(sprintf("%.2f%% of the population at risk outside MAP's layers (dropped)\n",
+              100 * sum(cells$people[!covered]) / sum(cells$people)))
+  cells <- cells[covered, ]
+  cell_groups <- cells %>%
+    mutate(p0 = round(p0, 2), seasonality = round(seasonality, 1),
+           baseline = round(baseline, 2)) %>%
+    group_by(p0, seasonality, baseline) %>%
+    summarise(people = sum(people), .groups = "drop") %>%
+    mutate(weight = people / sum(people))
+  cat(nrow(cells), "cells,", sum(cells$people) / 1e6,
+      "million people at risk, in", nrow(cell_groups), "groups\n")
+
+  set.seed(2026)
+  betas <- cbind(
+    physical = rnorm(n_draws, symons_beta[["physical"]],
+                     symons_beta_sd[["physical"]]),
+    penalty = rnorm(n_draws, symons_beta[["penalty"]],
+                    symons_beta_sd[["penalty"]]))
+  draws <- t(vapply(seq_len(n_draws), function(i) {
+    e <- symons_curves(cell_groups$p0, k_grid, cell_groups$seasonality,
+                       cell_groups$baseline,
+                       incidence = cameron_incidence(realisations = i),
+                       beta = betas[i, ])
+    colSums(e * cell_groups$weight, na.rm = TRUE) /
+      colSums((!is.na(e)) * cell_groups$weight)
+  }, numeric(length(k_grid))))
+  converted <- tibble(k = k_grid, mean = colMeans(draws),
+                      lower = apply(draws, 2, quantile, 0.025),
+                      upper = apply(draws, 2, quantile, 0.975))
+  file <- file.path(fig5_dir, "symons_converted.rds")
+  saveRDS(converted, file)
+  cat("wrote", file, "\n")
+}
+
+# ---- relative cases averted, with Symons et al. -----------------------------
+# Relative cases averted against bioassay mortality k, as Fig. 5's curves
+# define them (relative_averted(), R/net_sim_functions.R: clinical cases averted
+# over 3 years after a campaign, relative to a pyrethroid-only net at k = 1),
+# for pyrethroid-only nets (e) and dual-AI nets (e_d), averaged over the
+# population at risk in Africa in 2025: each region's curves (the 8 settings
+# averaged) at each prevalence level, weighted by the population at risk in
+# 2025 of Fig. 5's map cells in that region and band of PfPR in 2000
+# (map_cells()), draw by draw: the hut model's nets, posterior means and
+# pointwise 95% intervals over its 200 draws (solid, both panels). Compared
+# (dashed) in panel A with Churcher et al. (2024)'s nets for both net types
+# (churcher_nets(); one set of published values, so no interval), from the same
+# emulator and averaging, and in panel B with Symons et al.
+#
+# Symons et al. (2025, Lancet; MAP's PMI analysis) add the ITN effect to logit
+# PfPR2-10 as f(use, baseline) (beta0 + beta1 (1 - k)), with beta0 -1.68 (SD
+# 0.11) and beta1 0.78 (SD 0.12), so a pyrethroid-only net's effect relative to
+# that at k = 1 is 1 + (beta1 / beta0) (1 - k) on the log-odds of PfPR;
+# non-pyrethroid nets restore it to 1 at every k. Their pyrethroid-only line is
+# converted to clinical incidence by MAP's route and averaged over the
+# population at risk in Africa (symons_conversion), its pointwise 95% interval
+# dotted.
+#   writes figures/epi_impact/relative_effectiveness_symons.png
+if (stage == "symons") {
+  suppressMessages(library(terra))
+  source("R/net_effectiveness.R")
+  source("R/cost_effective_maps.R")
+
+  # each region and prevalence level's fraction of the population at risk
+  cells <- fig5_cells()
+  levels_prevalence <- sort(unique(read_curves("east")$levels$prevalence))
+  par_weights <- tibble(
+    region = ifelse(cells$east, "east", "west"),
+    prevalence = levels_prevalence[cells$band],
+    people = cells$people
+  ) %>%
+    group_by(region, prevalence) %>%
+    summarise(weight = sum(people), .groups = "drop") %>%
+    mutate(weight = weight / sum(weight))
+  stopifnot(!anyNA(par_weights$prevalence))
+  cat("population at risk in 2025 by region and prevalence level (%):\n")
+  print(as.data.frame(par_weights %>% mutate(weight = round(100 * weight, 1))),
+        row.names = FALSE)
+
+  # the curves averaged over the population at risk, per draw
+  par_average <- function(curves) {
+    bind_rows(curves, .id = "region") %>%
+      group_by(region, prevalence, draw, k) %>%
+      summarise(e = mean(e), e_d = mean(e_d), .groups = "drop") %>%
+      inner_join(par_weights, by = c("region", "prevalence")) %>%
+      group_by(draw, k) %>%
+      summarise(pyrethroid = sum(weight * e), dual_ai = sum(weight * e_d),
+                .groups = "drop") %>%
+      pivot_longer(c(pyrethroid, dual_ai), names_to = "net",
+                   values_to = "value") %>%
+      group_by(net, k) %>%
+      summarise(mean = mean(value), lower = quantile(value, 0.025),
+                upper = quantile(value, 0.975), .groups = "drop")
+  }
+  panels <- c(churcher = "A) Churcher et al.", symons = "B) Symons et al.")
+  hut_model <- par_average(
+    lapply(regions, function(region) read_curves(region)$stratum_curves))
+  ours <- bind_rows(lapply(panels, function(panel) {
+    mutate(hut_model, panel = panel)
+  }))
+  churcher <- par_average(
+    readRDS(file.path(fig5_dir, "curves_churcher_nets.rds"))) %>%
+    mutate(panel = panels[["churcher"]], lower = NA, upper = NA)
+
+  # Symons et al.
+  symons_pyrethroid <- readRDS(file.path(fig5_dir, "symons_converted.rds")) %>%
+    mutate(net = "pyrethroid")
+  symons <- bind_rows(
+    symons_pyrethroid,
+    tibble(k = k_grid, mean = 1, lower = NA, upper = NA, net = "dual_ai")) %>%
+    mutate(panel = panels[["symons"]])
+  comparisons <- bind_rows(churcher, symons)
+
+  at <- c(0, 0.25, 0.5, 0.75)
+  cat("\nrelative cases averted (posterior mean [95% interval]) at k =",
+      paste(at, collapse = ", "), "\n")
+  print(as.data.frame(
+    bind_rows(mutate(hut_model, source = "hut model"),
+              mutate(churcher, source = "Churcher et al.'s nets"),
+              mutate(symons, source = "Symons et al.")) %>%
+      filter(round(100 * k) %in% (100 * at)) %>%
+      transmute(source, net, k,
+                value = ifelse(is.na(lower) | lower == upper,
+                               sprintf("%.3f", mean),
+                               sprintf("%.3f [%.3f, %.3f]", mean, lower,
+                                       upper)))),
+    row.names = FALSE)
+
+  net_labels <- c(pyrethroid = "Pyrethroid-only", dual_ai = "Dual-AI")
+  net_colours <- c(pyrethroid = pyrethroid_colour, dual_ai = dual_ai_colour)
+  # ours in light versions of the net colours (lines 55% of the way to white,
+  # ribbons faint), the comparisons in slightly darker ones (20% of the way to
+  # black) so they keep their hue, drawn over ours
+  ribbon_colours <- net_colours
+  net_colours <- c(scales::col_mix(net_colours, "white", 0.55),
+                   setNames(scales::col_mix(net_colours, "black", 0.2),
+                            paste0(names(net_colours), "_comparison")))
+  comparisons <- mutate(comparisons, net = paste0(net, "_comparison"))
+  plot <- ggplot(mapping = aes(x = 100 * k, colour = net, fill = net)) +
+    geom_ribbon(data = ours, aes(ymin = lower, ymax = upper), alpha = 0.12,
+                colour = NA) +
+    geom_line(data = ours, aes(y = mean, linetype = "This study"),
+              linewidth = 0.8) +
+    geom_line(data = comparisons, aes(y = mean, linetype = "Comparison"),
+              linewidth = 0.8) +
+    # the comparison's 95% interval as dotted lines, so it is not read as ours
+    geom_line(data = filter(comparisons, !is.na(lower)), aes(y = lower),
+              linetype = "dotted", linewidth = 0.6) +
+    geom_line(data = filter(comparisons, !is.na(lower)), aes(y = upper),
+              linetype = "dotted", linewidth = 0.6) +
+    facet_wrap(~ panel) +
+    scale_colour_manual(values = net_colours, labels = net_labels,
+                        breaks = names(net_labels), name = NULL) +
+    scale_fill_manual(values = ribbon_colours, labels = net_labels,
+                      breaks = names(net_labels), name = NULL) +
+    scale_linetype_manual(values = c("This study" = "solid",
+                                     "Comparison" = "dashed"),
+                          breaks = c("This study", "Comparison"),
+                          name = NULL) +
+    scale_x_continuous(labels = function(x) paste0(x, "%"),
+                       expand = expansion(add = 2)) +
+    coord_cartesian(ylim = c(0, NA)) +
+    labs(x = "Bioassay mortality", y = "Relative cases averted") +
+    theme_minimal() +
+    theme(legend.position = "bottom", panel.grid.minor = element_blank(),
+          panel.spacing.x = unit(24, "pt"),
+          legend.key.width = unit(28, "pt"),
+          plot.margin = margin(5.5, 16, 5.5, 5.5),
+          strip.text = element_text(hjust = 0, size = 11))
+  file <- file.path(epi_dir("figures"), "relative_effectiveness_symons.png")
+  ggsave(file, plot, bg = "white", width = 8, height = 4.2, dpi = 300)
+  cat("wrote", file, "\n")
 }
