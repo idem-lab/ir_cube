@@ -1,55 +1,5 @@
 # misc functions
 
-# list of the countries in MTM data that are in malaria-endemic Africa
-mtm_africa_countries <- function() {
-  africa_countries <- c("Burkina Faso",
-                        "Botswana",
-                        "Mali",
-                        "Kenya",
-                        "Malawi",
-                        "Cameroon",
-                        "Niger",
-                        "Benin",
-                        "Côte d’Ivoire",
-                        "Togo",
-                        "Nigeria",
-                        "United Republic of Tanzania",
-                        "Ethiopia",
-                        "Mozambique",
-                        "Uganda",
-                        "Ghana",
-                        "Senegal",
-                        "Democratic Republic of the Congo",
-                        "Somalia",
-                        "South Africa",
-                        "Zambia",
-                        "Eritrea",
-                        "Sudan",
-                        "Sierra Leone",
-                        "Angola",
-                        "Namibia",
-                        "Djibouti",
-                        "Rwanda",
-                        "Chad",
-                        "Liberia",
-                        "Zimbabwe",
-                        "Eswatini",
-                        "Guinea",
-                        "Equatorial Guinea",
-                        "Congo",
-                        "Central African Republic",
-                        "Madagascar",
-                        "Comoros",
-                        "Sao Tome and Principe",
-                        "Mauritania",
-                        "Cabo Verde",
-                        "Gabon",
-                        "Burundi",
-                        "Guinea-Bissau",
-                        "Gambia")
-}
-
-
 # given the percent mortality, infer the sample size as the integer closest to
 # 100 that implies an integer number that died. If one can't be found, within
 # the limits, set to the default instead
@@ -169,27 +119,6 @@ beta_binomial_icc_distribution <- R6::R6Class(
     }
   )
 )
-
-nearish <- function(x, y) {
-  dplyr::near(x, y, tol = 1e-2)
-}
-
-# given a raster file, force it to be written to disk and not in memory (save to
-# disk and reload). filename is the name fo the file to write it to, dots is any
-# other arguments for writeraster
-force_to_disk <- function(raster, filename = tempfile(fileext = ".tif"), ...) {
-  terra::writeRaster(x = raster,
-                     filename = filename,
-                     overwrite = TRUE,
-                     ...)
-  terra::rast(filename)
-}
-
-# random RNG seed (copied from greta, used to fix downstream seeds, conditional
-# on top-level randomness)
-get_seed <- function ()  {
-  sample.int(n = 2^30, size = 1)
-}
 
 # get rid of all the craps in plotting the IR maps
 theme_ir_maps <- function() {

@@ -14,7 +14,7 @@
 # differs by 7.8e-6 while p agrees to 5e-15), or at assays with survivors the
 # log density is NaN)
 # e.g.
-#   IR_CUBE_MODEL_OPTIONS='dynamical_model_options(reversion = FALSE)' \
+#   IR_CUBE_MODEL_OPTIONS='dynamical_model_options(init_covariates = NULL)' \
 #     Rscript R/check_dynamical_model.R
 #
 # Run with the greta 0.6 environment (doc/cv_run_plan.md, section 1).
@@ -76,14 +76,12 @@ free_columns <- function(model, name) {
 # A random reversion rate is on the scale of its free state, around 1 per year,
 # which drives p to 1 at most assays by the end of the series; so it is set to
 # 0.05 per year (its free state is the log of the rate) and checked
-if (identical(model_options$reversion, "estimated")) {
-  columns <- free_columns(built$model, "reversion_rate")
-  free[columns] <- log(0.05)
-  trace <- built$model$dag$trace_values(matrix(free, nrow = 1))
-  stopifnot(isTRUE(all.equal(
-    unname(trace[1, grep("^reversion_rate", colnames(trace))]),
-    rep(0.05, length(columns)))))
-}
+columns <- free_columns(built$model, "reversion_rate")
+free[columns] <- log(0.05)
+trace <- built$model$dag$trace_values(matrix(free, nrow = 1))
+stopifnot(isTRUE(all.equal(
+  unname(trace[1, grep("^reversion_rate", colnames(trace))]),
+  rep(0.05, length(columns)))))
 
 ld_all <- log_density(built$model, free)
 ld_one <- log_density(built_one$model, free)
@@ -147,11 +145,13 @@ map_rows <- df %>%
   distinct(cell, cell_id) %>%
   mutate(country_name = countries[
     built$lookups$cell_country_lookup[cell_id]])
-covariates <- map_covariates(map_rows$cell, baseline_year, max(map_years),
+# to the later of the last mapped year and the fit's last year
+n_fit_years <- max(cell_years_index$year_id)
+covariates <- map_covariates(map_rows$cell, baseline_year,
+                             max(map_years, baseline_year + n_fit_years - 1),
                              model_options$selection_columns)
 
 # the map path's covariates are x_cell_years at the data cells
-n_fit_years <- max(cell_years_index$year_id)
 x_map <- matrix(aperm(map_x(covariates, seq_len(nrow(map_rows)), n_fit_years),
                       c(2, 1, 3)),
                 ncol = ncol(x_cell_years))
@@ -163,21 +163,12 @@ cat(sprintf("map covariates vs x_cell_years, %d cell-years x %d columns: max abs
             nrow(x_fit), ncol(x_fit), max(abs(x_map - x_fit))))
 stopifnot(identical(dim(x_map), dim(x_fit)), max(abs(x_map - x_fit)) == 0)
 
-# the trends' product columns are 0 in the baseline year, unless a trend is
-# given as a region x year matrix (e.g. g(1995) = 0.37)
+# the trends' product columns are 0 in the baseline year
 trend_columns <- grep(":g_(dom|ag)$", colnames(x_cell_years))
-if (length(trend_columns) > 0) {
-  x_baseline <- x_cell_years[cell_years_index$year_id == 1, trend_columns]
-  cat(sprintf("%d trend product columns in %d: %d non-zero values\n",
-              length(trend_columns), baseline_year, sum(x_baseline != 0)))
-  if (any(x_baseline != 0)) {
-    design <- model_options$selection_columns
-    if (!is.matrix(design$trend_pop) && !is.matrix(design$trend_crops)) {
-      stop("trend product columns are not 0 in the baseline year")
-    }
-    warning("trend product columns are not 0 in the baseline year")
-  }
-}
+x_baseline <- x_cell_years[cell_years_index$year_id == 1, trend_columns]
+cat(sprintf("%d trend product columns in %d: %d non-zero values\n",
+            length(trend_columns), baseline_year, sum(x_baseline != 0)))
+stopifnot(length(trend_columns) > 0, all(x_baseline == 0))
 
 logit_init_all <- map_logit_init(parameters, countries, regions, df)
 cell_country_index <- match(map_rows$country_name,

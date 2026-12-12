@@ -53,7 +53,7 @@ drop_chains <- function(draws, keep) {
 }
 
 # A fitted fold without its stuck chains (stuck_chains()): the rows of the
-# stored predictions (p_draws, rho_type_draws, p_draws_before) that came from
+# stored predictions (p_draws, rho_type_draws) that came from
 # them are dropped, and the chains recorded in `stuck_chains`, so that
 # paired_draw_index() gives the draws the remaining rows correspond to.
 # `draws` keeps every chain. The convergence diagnostics are recomputed
@@ -68,9 +68,6 @@ drop_fold_chains <- function(fold) {
   keep <- !draw_chain(fold$draws)[stored_index] %in% stuck
   fold$p_draws <- fold$p_draws[keep, , drop = FALSE]
   fold$rho_type_draws <- fold$rho_type_draws[keep, , drop = FALSE]
-  if (!is.null(fold$p_draws_before)) {
-    fold$p_draws_before <- fold$p_draws_before[keep, , drop = FALSE]
-  }
   fold$stuck_chains <- stuck
   stopifnot(identical(stored_index[keep],
                       paired_draw_index(fold, maximum = length(keep))))
@@ -161,8 +158,8 @@ dynamical_terms_draws <- function(v, classes_index, types, terms, options) {
 #   init_coef            draws x n_init_covs x n_types, the coefficients of
 #                        the initial-state covariates (NULL for none)
 #   rho_types            draws x n_types, the observation overdispersion
-#   kappa_type           draws x n_types, the reversion kappa (<= 0; NULL for
-#                        none, see reversion_kappa())
+#   kappa_type           draws x n_types, the reversion kappa (<= 0; see
+#                        reversion_kappa())
 #   smooth_weights_selection, smooth_weights_floor
 #                        draws x basis functions, the weights of the latent
 #                        smooths' basis functions (smooth_terms(),
@@ -193,11 +190,10 @@ dynamical_parameter_draws <- function(fold,
   stopifnot(!is.null(options),
             identical(dim(v$logit_init_mean), c(n_draws, n_types)))
 
-  reversion <- !isFALSE(options$reversion)
   terms <- dynamical_terms_draws(
     v, classes_index, types,
     terms = c("beta_type", "logit_init_relative", "rho_types",
-              if (reversion) "kappa_type", "smooth_weights_selection",
+              "kappa_type", "smooth_weights_selection",
               "smooth_weights_floor", "floor_log_hazard"),
     options = options)
 
@@ -209,7 +205,7 @@ dynamical_parameter_draws <- function(fold,
                dimnames = list(NULL, options$init_covariates, types))
        },
        rho_types = matrix(terms$rho_types, n_draws),
-       kappa_type = if (reversion) matrix(terms$kappa_type, n_draws),
+       kappa_type = matrix(terms$kappa_type, n_draws),
        smooth_weights_selection = matrix(terms$smooth_weights_selection,
                                          n_draws),
        smooth_weights_floor = matrix(terms$smooth_weights_floor, n_draws),
@@ -304,7 +300,7 @@ dynamical_logit_cells <- function(parameters, k, logit_init, x, years_keep,
     if (t %in% years_keep) {
       logit_q <- logit_init - multiplier * cumulative
       # reversion: - t kappa in year t (reversion_kappa()), one per draw
-      if (!is.null(kappa)) logit_q <- logit_q - t * kappa
+      logit_q <- logit_q - t * kappa
       out[[as.character(t)]] <- floored_logit(logit_q, floor)
     }
   }

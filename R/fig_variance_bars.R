@@ -17,8 +17,8 @@
 # error bar keeps the quantities on one additive scale, so the grey is always
 # the shortfall.
 #
-# Sourcing this file defines the colours, skill_bar_layers(), region_key(),
-# skill_key() and base_theme; it draws nothing on its own.
+# Sourcing this file defines the colours, skill_bar_layers(), region_key()
+# and base_theme; it draws nothing on its own.
 suppressMessages({
   library(dplyr)
   library(ggplot2)
@@ -124,37 +124,6 @@ region_key <- function(reference, x, label_gap = 0.12, label_size = 3.9,
               colour = grey(0.2), hjust = 0, size = label_size,
               inherit.aes = FALSE)
   )
-}
-
-# The floating key: the bar parts only, as a ggplot of its own to set beside
-# or below the panels. `swatch_bar` gives the colour of the score's swatch
-skill_key <- function(swatch_bar = "two_stage", text_size = 3.1) {
-  swatch <- function(y, ...) {
-    annotate("rect", xmin = 0, xmax = 0.45, ymin = y - 0.3, ymax = y + 0.3,
-             ...)
-  }
-  label <- function(y, text) {
-    annotate("text", x = 0.7, y = y, label = text, hjust = 0,
-             size = text_size, lineheight = 0.9)
-  }
-  ggplot() +
-    swatch(4, fill = noise_fill, colour = outline_colour, linewidth = 0.3) +
-    label(4, "Bioassay noise: cannot be predicted") +
-    annotate("segment", x = 0, xend = 0.45, y = 3, yend = 3,
-             colour = ceiling_colour, linetype = "dotted", linewidth = 0.55) +
-    label(3, "Population mortality predicted perfectly") +
-    swatch(2, fill = remainder_fill, colour = outline_colour,
-           linewidth = 0.3) +
-    label(2, "Population mortality not predicted") +
-    annotate("rect", xmin = 0, xmax = 0.45, ymin = 0.7, ymax = 1,
-             fill = bar_colours[[swatch_bar]]) +
-    annotate("rect", xmin = 0, xmax = 0.45, ymin = 1, ymax = 1.3,
-             fill = bar_colours[[swatch_bar]], alpha = interval_alpha) +
-    annotate("segment", x = 0, xend = 0.45, y = 1, yend = 1,
-             colour = "white", linewidth = 0.8) +
-    label(1, "Population mortality predicted\n(estimate and 95% interval)") +
-    coord_cartesian(xlim = c(-0.3, 7), ylim = c(-0.6, 5.4), clip = "off") +
-    theme_void()
 }
 
 base_theme <- theme_minimal(base_size = 10) +

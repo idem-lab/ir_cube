@@ -7,32 +7,22 @@
 # All covariates the dynamical model uses, at mask cells `cells` for the years
 # baseline_year..end_year, for the fit's selection design `design`
 # (options$selection_columns; R/model_covariates.R):
-#   time_varying  cells x years x n, the time-varying columns, in the column
+#   time_varying  cells x years x n, the selection covariates, in the column
 #                 order of x_cell_years (selection_time_varying())
-#   flat          cells x n_flat, the static crop columns (selection_static())
 #   init          cells x 2, the initial-state covariates
 # rather than a long (cell, year) matrix (5.5 GB for the 1.48M cells and 36
-# years); map_x() assembles a chunk of cells in the column order of
-# x_cell_years
+# years); map_x() takes a chunk of cells from it
 map_covariates <- function(cells, baseline_year = 1995, end_year = 2030,
                            design = selection_design()) {
   list(time_varying = selection_time_varying(cells, baseline_year, end_year,
                                              design),
-       flat = selection_static(cells, design),
        init = init_covariate_matrix(cells, design))
 }
 
 # The covariates of rows `rows` of map_covariates() for its first n_years
 # years, as the cells x years x n_covs array dynamical_logit_cells() takes
 map_x <- function(covariates, rows, n_years) {
-  flat <- covariates$flat[rows, , drop = FALSE]
-  n_time_varying <- dim(covariates$time_varying)[3]
-  x <- array(NA_real_, c(length(rows), n_years, n_time_varying + ncol(flat)))
-  for (t in seq_len(n_years)) {
-    x[, t, ] <- cbind(matrix(covariates$time_varying[rows, t, ],
-                             nrow = length(rows)), flat)
-  }
-  x
+  unname(covariates$time_varying[rows, seq_len(n_years), , drop = FALSE])
 }
 
 # Draws of the logit relative initial state (as
@@ -125,7 +115,7 @@ col_sds <- function(x) {
 # on the 0.99.
 #
 # means, sds: lists of the types' posterior means and SDs (numbers, matrices
-# or rasters), of m + omega + xi for n*_pop or with u and p for n*_local;
+# or rasters), of m + omega + xi;
 # rho, weights: one per type
 n_star <- function(means, sds, rho, weights = 1, N = 100) {
   noise <- Map(function(m, s_k, rho_k, w) {

@@ -1,4 +1,4 @@
-# The chain checks of every fit in one table and one figure (check_chains(),
+# The chain checks of every fit in one table (check_chains(),
 # R/chain_checks.R, stored with each fit), so that chains that disagree, and
 # fits whose posteriors differ, are read in one place, not in each fit's log.
 # Run after the full fit and the folds, before scoring.
@@ -17,15 +17,12 @@
 #   flagged         the chains disagree (check_chains())
 #   chain_lp_means  each chain's mean log density (nats), in chain order
 #   worst_elements  the 5 elements with the highest Rhat, with it
-# and figures/fit_checks.png: compared_variables by fit, the median and 90%
-# interval over the kept chains, and each chain's median. Loading a fold takes
-# 4 to 8 GB. Run with the greta library (R/packages.R), which the saved
-# objects need.
+# Loading a fold takes 4 to 8 GB. Run with the greta library (R/packages.R),
+# which the saved objects need.
 
 suppressMessages({
   library(greta)
   library(dplyr)
-  library(ggplot2)
 })
 source("R/chain_checks.R")
 
@@ -67,24 +64,3 @@ table <- bind_rows(lapply(checks, function(check) tibble(
   worst_elements = worst_elements(check))))
 write.csv(table, "outputs/fit_checks.csv", row.names = FALSE)
 print(as.data.frame(table), digits = 4)
-
-variables <- bind_rows(lapply(checks, function(check) {
-  mutate(check$variables, fit = check$fit)
-}))
-panels <- setNames(sprintf("%s (%s)", names(compared_variables),
-                           compared_variables), names(compared_variables))
-dodge <- position_dodge(width = 0.7)
-figure <- ggplot(filter(variables, chain == "kept"),
-                 aes(y = label, colour = fit, group = fit)) +
-  geom_linerange(aes(xmin = q05, xmax = q95), position = dodge) +
-  geom_point(aes(x = q50), position = dodge, size = 1.2) +
-  geom_point(aes(x = q50), data = filter(variables, chain != "kept"),
-             position = dodge, shape = 1, size = 0.8) +
-  facet_wrap(~ variable, scales = "free", labeller = as_labeller(panels)) +
-  labs(x = paste("posterior median and 90% interval over the kept chains",
-                 "(filled), and each chain's median (open), in the panel's",
-                 "units"),
-       y = NULL) +
-  theme_minimal(base_size = 8)
-ggsave("figures/fit_checks.png", figure, width = 11, height = 9, dpi = 200,
-       bg = "white")

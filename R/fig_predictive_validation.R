@@ -23,10 +23,6 @@ suppressMessages({
 summaries <- read.csv("outputs/cv_summary.csv")
 coverage <- read.csv("outputs/cv_coverage.csv")
 reliability <- read.csv("outputs/cv_reliability.csv")
-scores <- read.csv("outputs/cv_scores.csv")
-aggregated <- read.csv("outputs/cv_aggregate_summary.csv")
-rho_comparison <- read.csv("outputs/cv_rho_comparison.csv")
-by_fold <- read.csv("outputs/cv_by_fold.csv", encoding = "UTF-8")
 
 # The nearest neighbour null is the practice baseline a person would actually
 # apply: one neighbour, the most recent two available years.
@@ -196,97 +192,4 @@ table_out <- summaries %>%
 
 write.csv(table_out, "outputs/cv_table.csv", row.names = FALSE)
 print(as.data.frame(table_out))
-
-
-# supplementary figures ----------------------------------------------------
-
-# The dynamical model's fitted overdispersion against the external,
-# replicate-based estimate. A fitted value above the external one means the
-# model is absorbing process misfit into the observation process.
-#
-# The dynamical model only. The null models no longer fit an overdispersion of
-# their own: they earn their place on point prediction - mean squared error and
-# variance explained - and fitting one per null made the comparison a contest in
-# vagueness rather than in prediction (#12 review). So this is a diagnostic of
-# the one model, not a comparison across models.
-rho_plot <- rho_comparison %>%
-  filter(model == "dynamical") %>%
-  tidy_labels() %>%
-  ggplot(
-    aes(x = rho_external,
-        y = rho_fitted,
-        shape = insecticide_class)
-  ) +
-  geom_abline(intercept = 0, slope = 1, linetype = 2, colour = grey(0.6)) +
-  geom_point(size = 3, colour = model_colours[["Dynamical model"]]) +
-  facet_wrap(~ experiment, nrow = 1) +
-  scale_shape_discrete(name = "") +
-  coord_equal() +
-  labs(
-    x = "overdispersion estimated from replicate bioassays",
-    y = "overdispersion fitted by the dynamical model",
-    title = "Is the dynamical model treating its own error as bioassay noise?",
-    subtitle = "points above the line indicate process misfit absorbed into the observation model"
-  ) +
-  theme_minimal() +
-  theme(legend.position = "bottom")
-
-ggsave("figures/CV_rho_comparison.png", rho_plot, bg = "white",
-       width = 11, height = 5)
-
-# calibration of pooled groups of assays. A single bioassay is a noisy measure
-# of the population fraction; pooling brings the comparison to bear on that
-# quantity
-aggregate_plot <- aggregated %>%
-  tidy_labels() %>%
-  mutate(
-    grouping = recode(grouping,
-                      country_year = "pooled within country, year and insecticide")
-  ) %>%
-  ggplot(
-    aes(x = mean_assays,
-        y = rmse,
-        colour = model)
-  ) +
-  geom_point(size = 3) +
-  facet_wrap(~ experiment, nrow = 1) +
-  scale_colour_manual(values = model_colours, name = "") +
-  labs(
-    x = "mean bioassays pooled per group",
-    y = "root mean squared error of pooled bioassay mortality",
-    title = "Predictive error against the population quantity",
-    subtitle = "pooling assays reduces measurement noise but not model error"
-  ) +
-  theme_minimal() +
-  theme(legend.position = "bottom")
-
-ggsave("figures/CV_aggregated.png", aggregate_plot, bg = "white",
-       width = 11, height = 4)
-
-
-# where the error sits: per fold, and against separation from the training data.
-# The pooled numbers hide which folds carry the result, and the geometry panel
-# is the practical question — at what separation from the data should the
-# mechanistic model be preferred to local interpolation (#12 review)
-fold_plot <- by_fold %>%
-  filter(experiment == "spatial_blocks") %>%
-  tidy_labels() %>%
-  ggplot(
-    aes(x = reorder(fold, excess),
-        y = excess,
-        fill = model)
-  ) +
-  geom_col(position = position_dodge(width = 0.8), width = 0.7) +
-  scale_fill_manual(values = model_colours, name = "") +
-  labs(
-    x = "",
-    y = "mean squared error above the bioassay noise floor",
-    title = "Which held-out block carries the extrapolation result?",
-    subtitle = "lower is better; the insecticide mean is the no-information baseline"
-  ) +
-  theme_minimal() +
-  theme(legend.position = "bottom")
-
-ggsave("figures/CV_by_fold.png", fold_plot, bg = "white",
-       width = 9.5, height = 5)
 

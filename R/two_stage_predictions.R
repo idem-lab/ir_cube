@@ -8,8 +8,8 @@
 # Draw d pairs dynamical draw d with a latent draw from N(mode, H^-1), shifted
 # by the cut-posterior formula for it (correction_node_draws()). The target is
 # m + omega + xi on the logit scale. u, p and sy are observation-level noise:
-# they enter as fresh draws, in predictions of new assays (noise = TRUE), and u
-# and p in the maps' n*_local (cell_noise()).
+# they enter as fresh draws, in predictions of new assays (noise = TRUE;
+# cell_noise()).
 
 source("R/two_stage_helpers.R")
 source("R/dynamical_predictions.R")

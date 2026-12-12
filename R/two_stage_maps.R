@@ -42,21 +42,18 @@
 #              dynamical_mortality  posterior mean of ilogit(m), from the same
 #                                   draws
 #              correction_mean      posterior mean of omega + xi (logit)
-#              local_mean, local_sd posterior mean and SD of ilogit(m + omega
-#                                   + xi + u + p), the same draws plus fresh
-#                                   u and p (local_terms), for n*_local only
 #            The target is m + omega + xi: u, p and sy are observation-level
-#            noise, and only u and p enter the maps, in local_mean and
-#            local_sd. Beyond T, xi is the AR(1) forecast.
+#            noise, and none of them enters the maps. Beyond T, xi is the
+#            AR(1) forecast.
 #            `map llin_effective` writes llin_effective's mean and SD as the
 #            sums of the pyrethroids', weighted by
 #            temporary/ingredient_weights.RDS. Summing the SDs takes the
 #            pyrethroids' errors as perfectly correlated, the largest SD
 #            their marginal SDs allow (n_star(), #40);
 #   figures  the two-stage-specific maps in figures/two_stage/ (posterior SD,
-#            n*_pop and n*_local (#40), correction, difference from the
-#            dynamical model), in the layout of R/fig_ir_maps.R, which maps the
-#            two-stage model's mortality.
+#            n*_pop (#40), correction, difference from the dynamical model),
+#            in the layout of R/fig_ir_maps.R, which maps the two-stage
+#            model's mortality.
 
 arguments <- commandArgs(trailingOnly = TRUE)
 step <- arguments[1]
@@ -108,14 +105,6 @@ n_map_workers <- as.integer(Sys.getenv("IR_CUBE_MAP_WORKERS", "1"))
 # the types weighted into llin_effective
 llin_weights <- unlist(readRDS("temporary/ingredient_weights.RDS"))
 
-# The iid terms drawn fresh for n*_local (#40): u (pixel-year) and p (pixel)
-# are either data error (sentinel sites, repeated habitats) or real local
-# variation the model cannot predict, and the data cannot tell which. n*_pop
-# leaves them out (the upper bound on the map's worth), n*_local draws them
-# (the lower bound). Any survey-level term is data error either way, and is
-# never drawn
-local_terms <- c("u", "p")
-
 # the grid cells and each one's country (NA outside the UNSD lookup)
 grid_cells <- function() {
   cells <- terra::cells(mask)
@@ -129,7 +118,7 @@ grid_cells <- function() {
 
 if (step == "prepare") {
 
-  # save.image() of R/fit_model.R, November 2025. Its data must be exactly what
+  # the fit saved by R/fit_model.R. Its data must be exactly what
   # the current scripts build, or its draws cannot be paired with the assays
   fit_env <- new.env()
   load("temporary/fitted_model.RData", envir = fit_env)
@@ -316,14 +305,7 @@ if (step == "map") {
       zeros <- function(n_years) matrix(0, length(rows), n_years)
       sums <- list(p = zeros(length(years_all)),
                    p_sq = zeros(length(years_all)),
-                   local = zeros(length(map_years)),
-                   local_sq = zeros(length(map_years)),
                    dynamical = zeros(length(map_years)))
-      # seeded by the chunk's first cell, so a rerun with the same
-      # IR_CUBE_MAP_WORKERS reproduces the maps (forked workers otherwise
-      # draw from fresh seeds). The chunks, and so the Monte Carlo noise,
-      # change with the number of workers
-      set.seed(string_seed(paste("local noise", type, chunk$cells[1])))
       for (b in seq_along(setup$batches)) {
         logit <- two_stage_logit_batch(setup, b, chunk)
         for (j in seq_along(years_all)) {
@@ -331,27 +313,19 @@ if (step == "map") {
           sums$p[, j] <- sums$p[, j] + colSums(p)
           sums$p_sq[, j] <- sums$p_sq[, j] + colSums(p ^ 2)
         }
-        noise <- cell_noise(setup$fit, chunk, map_years,
-                            length(setup$batches[[b]]),
-                            setup$fields[[b]]$point, local_terms)
         for (i in seq_along(map_years)) {
-          p <- plogis(logit$two_stage[[panel[i]]] + t(noise[[i]]))
-          sums$local[, i] <- sums$local[, i] + colSums(p)
-          sums$local_sq[, i] <- sums$local_sq[, i] + colSums(p ^ 2)
           sums$dynamical[, i] <- sums$dynamical[, i] +
             colSums(plogis(logit$dynamical[[panel[i]]]))
         }
-        rm(logit, noise, p)
+        rm(logit, p)
       }
       correction_mean <- project_cells(setup$fit, fields_mean, chunk,
                                        map_years)
-      local <- moments(sums$local, sums$local_sq)
       list(rows = rows,
            values = c(moments(sums$p, sums$p_sq),
                       list(dynamical_mortality = sums$dynamical / n_map_draws,
                            correction_mean = sapply(correction_mean,
-                                                    function(x) x[, 1]),
-                           local_mean = local$mean, local_sd = local$sd)))
+                                                    function(x) x[, 1]))))
     }
 
     # the mapped cells in one contiguous group per forked worker, which shares
@@ -435,11 +409,6 @@ if (step == "map") {
   for (q in setdiff(names(results), c("mean", "sd"))) {
     write_cells(results[[q]], raster_file(type, q), layer_names = map_years)
   }
-  write.csv(tibble(insecticide_type = type, n_draws = n_map_draws,
-                   time_map_s = time_map[["elapsed"]],
-                   peak_memory_gb = peak_memory_gb()),
-            file.path(output_dir, sprintf("map_summary_%s.csv", type)),
-            row.names = FALSE)
   report("%s mapped in %.0f s; peak memory %.1f GB", type,
          time_map[["elapsed"]], peak_memory_gb())
   quit(save = "no")
@@ -473,11 +442,11 @@ insecticides_col <- setNames(rev(scales::hue_pal()(length(insecticides_plot))),
                              insecticides_plot)
 
 # a quantity at the panel years, masked: the two-stage posterior SD
-# (percentage points), n*_pop and n*_local (n_star(), from the posterior means
-# and SDs of the type, or of the types llin_effective weights, without and
-# with u and p) and the difference from the dynamical
-# model (two-stage minus dynamical posterior mean, percentage points, from the
-# same draws) from the yearly rasters, the others from the panel-year rasters
+# (percentage points), n*_pop (n_star(), from the posterior means and SDs of
+# the type, or of the types llin_effective weights) and the difference from
+# the dynamical model (two-stage minus dynamical posterior mean, percentage
+# points, from the same draws) from the yearly rasters, the others from the
+# panel-year rasters
 read_map <- function(type, quantity) {
   yearly <- function(stem, output = type) {
     rast(sapply(map_years, function(year) ir_map_file(output, year, stem)))
@@ -494,9 +463,6 @@ read_map <- function(type, quantity) {
               n_star_pop = n_star_map(
                 function(t) yearly("susceptibility", t),
                 function(t) yearly("susceptibility_sd", t)),
-              n_star_local = n_star_map(
-                function(t) rast(raster_file(t, "local_mean")),
-                function(t) rast(raster_file(t, "local_sd"))),
               difference_pp = 100 * (yearly("susceptibility") -
                                        rast(raster_file(type,
                                                         "dynamical_mortality"))),
@@ -556,61 +522,35 @@ correction_limit <- ceiling(pooled_quantile("correction_mean") * 4) / 4
 difference_limit <- ceiling(pooled_quantile("difference_pp") / 5) * 5
 sd_limit <- ceiling(pooled_quantile("two_stage_sd_pp") / 5) * 5
 
-# the posterior uncertainty as an SD and as n*, under both readings of u and
-# p (local_terms). The posterior mean is mapped by R/fig_ir_maps.R. The
-# paper's maps (SD, n*_pop) are titled with the insecticide alone, as
+# the posterior uncertainty as an SD and as n*_pop, of ilogit(m + omega + xi),
+# with u and p taken as data error. The posterior mean is mapped by
+# R/fig_ir_maps.R. The maps are titled with the insecticide alone, as
 # R/fig_ir_maps.R's
 type_title <- function(type) {
   if (type == "llin_effective") "LLIN pyrethroids" else type
 }
-n_star_target <- c(
-  pop = paste("ilogit(m + omega + xi), u and p taken as data error: the upper",
-              "bound on the map's worth"),
-  local = paste("ilogit(m + omega + xi + u + p), u and p taken as real local",
-                "variation: the lower bound"))
 for (type in c(insecticides_plot, "llin_effective")) {
-  mix <- type == "llin_effective"
-  rho <- hyperparameters$rho[hyperparameters$insecticide_type %in%
-                               if (mix) names(llin_weights) else type]
-  for (reading in names(n_star_target)) {
-    year_panels(
-      # not 2030, far beyond the data
-      subset(read_map(type, paste0("n_star_", reading)), "2030",
-             negate = TRUE),
-      # binned, diverging at one bioassay on a log scale: orange where the
-      # prediction is worth less than one bioassay (where data are needed),
-      # purple where it is worth more. The 10-class PuOr without its two
-      # palest, so that the bins either side of 1 differ clearly in hue
-      binned_scale("fill", palette = function(x) {
-                     RColorBrewer::brewer.pal(10, "PuOr")[-(5:6)][seq_along(x)]
-                   },
-                   name = "Equivalent<br>number of<br>bioassays (n*)",
-                   transform = "log10",
-                   breaks = c(0.1, 0.2, 0.5, 1, 2, 5, 10),
-                   labels = c("0.1", "0.2", "0.5", "1", "2", "5", "10"),
-                   limits = c(1e-6, 1e6), oob = scales::squish,
-                   na.value = "transparent",
-                   guide = guide_coloursteps(frame.colour = border_col,
-                                             frame.linewidth = 0.1)),
-      title = if (reading == "pop") type_title(type) else
-        sprintf("%s: two-stage model, uncertainty as n*_%s",
-                type_title(type), reading),
-      subtitle = if (reading == "local") paste0(
-        "n*_", reading, ": the number of independent bioassays of 100 ",
-        "mosquitoes at the pixel-year",
-        if (mix) ", split across the pyrethroids by weight,",
-        " whose mean would estimate population mortality as precisely as the ",
-        "posterior of ", n_star_target[[reading]], ". Bioassay noise: ",
-        "within-pixel-year only, binomial with overdispersion rho ",
-        paste(unique(sprintf("%.2f", range(rho))), collapse = "-"),
-        ", from replicate bioassays.",
-        if (mix) paste(" The pyrethroids' errors taken as perfectly",
-                       "correlated, which gives the largest SD."),
-        " Orange: worth less than one bioassay"),
-      file = file.path(figure_dir,
-                       sprintf("%s_n_star_%s_map.png", type, reading)),
-      ncol = 3)
-  }
+  year_panels(
+    # not 2030, far beyond the data
+    subset(read_map(type, "n_star_pop"), "2030", negate = TRUE),
+    # binned, diverging at one bioassay on a log scale: orange where the
+    # prediction is worth less than one bioassay (where data are needed),
+    # purple where it is worth more. The 10-class PuOr without its two
+    # palest, so that the bins either side of 1 differ clearly in hue
+    binned_scale("fill", palette = function(x) {
+                   RColorBrewer::brewer.pal(10, "PuOr")[-(5:6)][seq_along(x)]
+                 },
+                 name = "Equivalent<br>number of<br>bioassays (n*)",
+                 transform = "log10",
+                 breaks = c(0.1, 0.2, 0.5, 1, 2, 5, 10),
+                 labels = c("0.1", "0.2", "0.5", "1", "2", "5", "10"),
+                 limits = c(1e-6, 1e6), oob = scales::squish,
+                 na.value = "transparent",
+                 guide = guide_coloursteps(frame.colour = border_col,
+                                           frame.linewidth = 0.1)),
+    title = type_title(type),
+    file = file.path(figure_dir, sprintf("%s_n_star_pop_map.png", type)),
+    ncol = 3)
 }
 
 # llin_effective's SD is the weighted sum of the pyrethroids' (`map

@@ -17,11 +17,11 @@
 # greta's python session nor the covariate extraction, both of which used to be
 # paid for here for nothing. run_one_fold.R does that setup, in the order it
 # has to be done in (#12 review).
-source("R/validation_functions.R")
+# draws_dir, with the primitives of R/validation_functions.R
+source("R/validation_scoring.R")
 source("R/validation_folds.R")
 source("R/null_models.R")
 
-draws_dir <- "outputs/cv_draws"
 dir.create(draws_dir, showWarnings = FALSE, recursive = TRUE)
 
 n_draws <- 1000

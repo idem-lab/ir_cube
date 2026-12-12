@@ -14,12 +14,10 @@ suppressMessages({
 draws_dir <- "outputs/cv_draws"
 n_pit_reps <- 100
 
-# only the three experiments that survive; the leave-one-country-out folds
-# confound spatial prediction with the country initial condition, and the
-# three-year 2020 forecast fold leaked its cut year into the holdout. Draws for
-# both are parked in outputs/cv_draws_defunct.
-scored_experiments <- c("spatial_interpolation", "spatial_blocks",
-                        "temporal_forecasting")
+# the validation experiments (R/validation_folds.R, R/validation_blocks.R),
+# and the only ones fitted and scored
+validation_experiments <- c("spatial_interpolation", "spatial_blocks",
+                            "temporal_forecasting")
 
 # Folds fitted by MCMC hold up to 20,000 draws (4 chains x 5,000). The scoring
 # functions build an n_draws x (died + 1) matrix per observation, so that is
@@ -47,7 +45,7 @@ draws_files <- function(dir = draws_dir) {
   }
   parts <- strsplit(sub("\\.rds$", "", basename(files)), "__")
   stopifnot(all(lengths(parts) == 3),
-            all(vapply(parts, `[`, "", 2) %in% scored_experiments))
+            all(vapply(parts, `[`, "", 2) %in% validation_experiments))
   setNames(files, vapply(parts, `[`, "", 1))
 }
 
@@ -59,12 +57,7 @@ assay_draws_file <- function(fold_file) {
 }
 
 read_assay_draws <- function(fold_file) {
-  file <- assay_draws_file(fold_file)
-  if (!file.exists(file)) {
-    stop(file, " not found: R/run_one_fold.R saves it with the fold, so a ",
-         "fold fitted before it was added has to be refitted")
-  }
-  readRDS(file)
+  readRDS(assay_draws_file(fold_file))
 }
 
 
@@ -101,8 +94,7 @@ with_fold_stream <- function(file, use, expr) {
 #              country-year means). For the two-stage model, the posterior
 #              mean of plogis(m + omega + xi), without u, p and sy, from the
 #              fold's map_draws; for every other model the mean of its
-#              p_draws, `predicted`, which is already its map. A two-stage
-#              fold without map_draws (assembled before #32) is an error
+#              p_draws, `predicted`, which is already its map
 #   predicted  the predictive mean, mean of p_draws. The log score, PIT,
 #              coverage, CRPS and the reliability envelopes use each model's
 #              own predictive distribution, the two-stage model's with its
@@ -125,10 +117,6 @@ score_fold <- function(file, rho_source, n_rep = n_pit_reps) {
   # the model is reported under its saved name, which is the file's prefix
   stopifnot(identical(fold$model, sub("__.*$", "", basename(file))))
   test <- fold$test_df
-  # folds fitted before the study label (#53) have no study column: refit them
-  # from the current cleaned data (#35) rather than score without it
-  stopifnot("folds need the study label of #53; refit them (#35)" =
-              !is.null(test$study))
 
   # predictions come from the saved object. For model folds these were produced
   # by greta's calculate(values = draws) in MCMC order (or by the two-stage
@@ -229,8 +217,7 @@ score_fold <- function(file, rho_source, n_rep = n_pit_reps) {
 # predictive mean is its map
 map_prediction <- function(fold, predicted) {
   if (!identical(fold$model, "two_stage")) return(predicted)
-  stopifnot(!is.null(fold$map_draws),
-            identical(dim(fold$map_draws), dim(fold$p_draws)))
+  stopifnot(identical(dim(fold$map_draws), dim(fold$p_draws)))
   map <- colMeans(thin_draws(fold$map_draws))
   stopifnot(!anyNA(map))
   map
@@ -252,7 +239,10 @@ noise_sd_for_record <- function(fold, test) {
 # The expected coverage of each record's central interval at `level`, over the
 # PIT randomisation u = F(y - 1) + v f(y), v ~ U(0, 1): the share of
 # [cdf_below, cdf_below + pmf_at] inside ((1 - level) / 2, (1 + level) / 2).
-# The mean over records is the limit of coverage_curve() as the replicates
+# An observation falls in the central interval exactly when its randomised PIT
+# does, which avoids the conservatism that discreteness introduces into
+# quantile-based intervals, so a calibrated model sits on the diagonal. The
+# mean over records is the coverage of the randomised PITs as the replicates
 # grow, without the Monte Carlo noise, so differences between models can be
 # bootstrapped record by record
 expected_coverage <- function(cdf_below, pmf_at, level) {
@@ -282,7 +272,7 @@ summarise_experiment <- function(scores, pit_list) {
     crps = mean(scores$crps),
     elpd = mean(scores$log_score),
     bias = mean(scores$map - scores$observed),
-    mse = mean((scores$observed - scores$map) ^ 2),
+    mse = mse(scores$observed, scores$map),
     mse_floor = noise_floor_mse(scores$died, scores$mosquito_number,
                                 scores$rho_external)
   )
@@ -294,13 +284,9 @@ summarise_experiment <- function(scores, pit_list) {
 # than any single pixel. Pooling within pixel, year and insecticide was also
 # reported, and dropped: it averaged 1.3 assays per group, so it was the
 # unpooled comparison under another name (#12 review).
-aggregate_fold <- function(entry, grouping) {
+aggregate_fold <- function(entry) {
   test <- entry$fold$test_df
-  group <- switch(
-    grouping,
-    country_year = paste(test$country_name, test$year,
-                         test$insecticide_type)
-  )
+  group <- paste(test$country_name, test$year, test$insecticide_type)
   # the pooled map: each assay's map weighted by its mosquitoes, as the
   # pooled observation weights it
   pooled_map <- tapply(entry$scores$map * test$mosquito_number, group, sum) /
@@ -310,29 +296,7 @@ aggregate_fold <- function(entry, grouping) {
            .after = predicted) %>%
     mutate(model = entry$fold$model,
            experiment = entry$fold$experiment,
-           grouping = grouping,
            .before = everything())
-}
-
-# per-record scores summarised by the grouping columns in `...`; `excess` is
-# mean squared error of the map above the noise floor, and mean_predicted is
-# the mean map
-by_group <- function(scores, ...) {
-  scores %>%
-    group_by(experiment, ..., model) %>%
-    summarise(
-      n = n(),
-      mean_observed = mean(observed),
-      mean_predicted = mean(map),
-      bias = mean(map - observed),
-      mean_pit = mean(pit),
-      coverage_95 = mean(expected_coverage(cdf_below, pmf_at, 0.95)),
-      crps = mean(crps),
-      mse = mean((observed - map) ^ 2),
-      mse_floor = noise_floor_mse(died, mosquito_number, rho_external),
-      .groups = "drop"
-    ) %>%
-    mutate(excess = mse - mse_floor)
 }
 
 

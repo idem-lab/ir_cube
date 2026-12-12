@@ -62,15 +62,16 @@ confusing ways if they are disturbed:
 
 ```bash
 Rscript R/fig_illustrate_bioassay_variability.R  # overdispersion per type, and its check against replicate pairs; everything downstream needs it
+Rscript R/make_cell_country_lookup.R            # the cell-country lookup the spatial blocks need
 Rscript R/run_validation_folds.R                 # nulls, then dispatch the model folds
-Rscript R/fit_checks.R                           # every fit's chains in one table and figure (#39)
+Rscript R/fit_checks.R                           # every fit's chains in one table (#39)
 # the two-stage folds: doc/two_stage_plan.md, "How to run", step 2
 Rscript R/validation_metrics.R                   # score everything on disk
-Rscript R/validation_geometry.R                  # fold separation, and the leak check
+Rscript R/validation_geometry.R                  # the training-leak check
 Rscript R/two_stage_metrics.R                    # the two-stage model against the dynamical
 Rscript R/full_fit_maps_at_assays.R              # full-data fit's maps at every assay (after R/predict.R, R/two_stage_maps.R)
-Rscript R/validation_level.R                     # main figure, level panels A-C, per insecticide, and the n*_CV table
-Rscript R/validation_change.R                    # main figure, change panels D-E (pairs of bioassays)
+Rscript R/validation_level.R                     # main figure, level panels A-E
+Rscript R/validation_change.R                    # change scores (pairs of bioassays)
 Rscript R/fig_variance_explained.R               # the bar figures
 Rscript R/in_sample_calibration.R               # in-sample coverage, for the next figure (after R/two_stage_maps.R)
 Rscript R/fig_predictive_validation.R            # figures and the table
@@ -82,9 +83,8 @@ back, so nothing scores until `outputs/bioassay_rho_hierarchical.csv` and
 
 Point metrics score each model's map (#32): `validation_metrics.R` writes it
 to `outputs/cv_scores.csv` as `map`, and the scripts after it read it from
-there. The two-stage map needs the folds' `map_draws`, and the change score
-the forecasting folds' `map_before` (#36), which `run_two_stage_folds.R`
-saves; scoring stops on a fold without them.
+there. The two-stage map needs the folds' `map_draws`, which
+`run_two_stage_folds.R` saves; scoring stops on a fold without them.
 
 `run_validation_folds.R` fits the nulls in process (minutes) and then dispatches
 each model fold as a separate `Rscript R/run_one_fold.R <experiment> <fold>`,
@@ -352,10 +352,10 @@ more susceptible initial country levels, or near 0.001-0.002. In the full fit
 two chains found each; the low-floor chains had a log posterior about 59
 higher, and the other two were dropped (`DROP_CHAINS=1,2 Rscript
 R/drop_stuck_chains.R`; the original is kept as `draws_all_chains`, and in
-`temporary/fitted_model_raw_constrained.RData`). The folds and the half-length
-sensitivity fits (4 chains, 2,000 + 1,500), run on RunPod, checked the same
-way: per-chain means of every parameter, rank Rhat (`posterior`), and where
-chains disagree the log posterior per chain (60 draws each).
+`temporary/fitted_model_raw_constrained.RData`). The folds, run on RunPod,
+were checked the same way: per-chain means of every parameter, rank Rhat
+(`posterior`), and where chains disagree the log posterior per chain (60 draws
+each).
 
 | fit | floor per chain | chains kept | worst rank Rhat before / after |
 |---|---|---|---|
@@ -365,51 +365,16 @@ chains disagree the log posterior per chain (60 draws each).
 | spatial blocks 2 | 0.300 × 4 | all | 1.005 |
 | forecasting 2014 | 0.0014 × 4 | all | 1.004 |
 | forecasting 2018 | 0.0008 × 4 | all | 1.008 |
-| d_half 5 | 0.002 × 4 | all | 1.037 |
-| d_half 200 | 0.318 × 4 | all | 1.010 |
-| crop trend 0.37 | 0.002 × 4 | all | 1.020 |
-| crop and population trends 0.37 | 0.0012 × 4 | all | 1.023 |
-| net weight 0.47 | 0.272 × 4 | all | 1.015 |
-| legacy net use | 0.001 × 4 | all | 1.024 |
-| no reversion | 0.268, 0.268, 0.0015, 0.269 | 3 | 1.54 / 1.06 (split, one chain) |
-
-Without reversion the low-floor chain had a log posterior about 60 higher than
-the other three (−94,284 against −94,342 to −94,350), as in the full fit, so it
-alone is kept. Rhat after the drop is the split Rhat of that chain.
-
 Every other fit has all four chains in one mode, so no chain can be dropped,
-but five of them are in the high-floor mode: both block folds, d_half 200 and
-net weight 0.47. Whether that is the minor mode in those fits is not known.
-Evaluating each one's log posterior at the full fit's draws (which were not
-fitted to that data) put both of the full fit's modes 65-1,160 below the
-fit's own draws, and which of the two was higher varied: the low floor by 35
-(blocks 1) and 100 (net weight 0.47), the high floor by 30 (blocks 2) and 420
-(d_half 200). On the interpolation fold, a low-floor fit, the full fit's
-low-floor draws were 45-95 below its own and the high-floor ones 140-150
-below. So that check cannot settle it. The comparisons involving those fits — the block
-folds against the previous rounds, and those two sensitivities against the
-full fit — are partly a comparison between modes.
-
-### Sensitivity fits
-
-Each is the full fit with one change to `dynamical_model_options()`, at half
-length (4 chains, 2,000 warmup + 1,500 samples), in both the constrained refit
-and round 2 (floor Beta(1, 49)):
-
-| fit | options |
-|---|---|
-| d_half 5 | `dynamical_model_options(selection_columns = selection_design(pop_d_half = 5))` |
-| d_half 200 | `dynamical_model_options(selection_columns = selection_design(pop_d_half = 200))` |
-| crop trend 0.37 | `dynamical_model_options(selection_columns = selection_design(trend_crops = linear_trend_matrix(0.37)))` |
-| crop and population trends 0.37 | `dynamical_model_options(selection_columns = selection_design(trend_pop = linear_trend_matrix(0.37), trend_crops = linear_trend_matrix(0.37)))` |
-| net weight 0.47 | `dynamical_model_options(selection_columns = selection_design(net_w = 0.47))` |
-| legacy net use | `dynamical_model_options(selection_columns = selection_design(net_use_source = "legacy"))` |
-| no reversion | `dynamical_model_options(reversion = FALSE)` |
-
-`linear_trend_matrix(0.37)` (`R/model_covariates.R`) is g(t) = 0.37 in 1995
-rising linearly to 1 in 2025 and on, the same in every region: FAOSTAT
-insecticide use per ha of cropland in 1995 was about 1/2.7 of 2025's
-(`R/faostat_trend_model.R`; #23), where the main fit's trends start at 0.
+but both block folds are in the high-floor mode. Whether that is the minor
+mode in those fits is not known. Evaluating each one's log posterior at the
+full fit's draws (which were not fitted to that data) put both of the full
+fit's modes below the fit's own draws, and which of the two was higher varied:
+the low floor by 35 (blocks 1), the high floor by 30 (blocks 2). On the
+interpolation fold, a low-floor fit, the full fit's low-floor draws were 45-95
+below its own and the high-floor ones 140-150 below. So that check cannot
+settle it. The comparisons involving those fits, the block folds against the
+previous rounds, are partly a comparison between modes.
 
 ## 4. What is being changed, and why
 
@@ -579,15 +544,6 @@ second pixel-cluster bootstrap that supported it.
   folds; gone. The pixel-year aggregation rung averaged 1.3 assays per group, so
   it was the unpooled comparison under another name; only the country-year rung
   (17–18 assays per group) is kept.
-- **Per-fold and per-lead-year breakdowns are restored** (`cv_by_fold.csv`,
-  `cv_by_year.csv`), which master reported and the first version of this
-  pipeline dropped.
-- **Skill is reported against distance and data volume**, in
-  `R/validation_geometry.R`. For every held-out record: km to the nearest
-  training record of the same insecticide, number of such records within 100 km,
-  and years since the last observation at that pixel. This is what makes the
-  arbitrary geometry of the folds matter less, and it is the answer to the
-  question a user of the map actually has.
 
 ## 5. The sub-national spatial block design
 

@@ -17,7 +17,7 @@ stuck_chains <- function(draws, min_distinct = 0.5) {
   }, logical(1)))
 }
 
-# The variables whose posteriors are flagged and plotted for every fit, with
+# The variables whose posteriors are flagged for every fit, with
 # their units: the floor's class means and type deviations, the latent
 # smooths' sds, the types' mean initial state and overdispersion, reversion
 # per class, and the sds of the selection effects' class level.
