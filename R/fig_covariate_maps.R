@@ -39,8 +39,9 @@ model_years <- function(cube, years_plot = plot_years) {
   out
 }
 
-# pyrethroid net use, a conventional ITN counting as 0.25 of an LLIN
-# (net_use_file(), R/prep_net_use_pyrethroid.R)
+# the model's net use covariate: net use weighted by each net type's selection
+# relative to a pyrethroid-only LLIN (net_use_file(),
+# R/prep_net_use_selective.R)
 itn_plot <- model_years(rast(net_use_file(selection_design())))
 
 # IRS coverage, scaled to its maximum (which is 1, so this is the coverage)
@@ -69,7 +70,7 @@ ggplot() +
     na.value = "transparent") +
   facet_wrap(~lyr, nrow = 1) +
   ggtitle(
-    label = "Pyrethroid net use"
+    label = "Weighted net use"
   ) +
   theme_ir_maps()
 

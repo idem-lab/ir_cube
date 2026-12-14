@@ -36,6 +36,9 @@ Running order of scripts:
 1. fig_illustrate_bioassay_variability.R: the bioassay overdispersion rho per
    insecticide, which the two-stage model and the cross-validation read
 1. fig_bioassay_variability.R
+1. the hut-trial model's final fit (`doc/hut_model_pipeline.md`), then
+   hut_selection_weights.R and prep_net_use_selective.R: the net use covariate,
+   weighted by each net type's selection (#78), which fit_model.R reads
 1. fit_model.R
 1. drop_stuck_chains.R: leaves out the full fit's stuck chains
 1. summarise_posterior.R

@@ -298,9 +298,9 @@ compute_epi_draws <- function(years_plot, net_type_files, llin_weights,
 
 # net use by type (R/prep_net_use_pyrethroid.R): MITN run 06 use times each
 # group's share of the net crop in the admin 1 unit. The pyrethroid-only nets
-# are the model's (net_use_file(), R/model_covariates.R): LLINs, and
-# conventional ITNs counting as 0.25 of an LLIN
-net_type_files <- c(pyrethroid = net_use_file(selection_design()),
+# (net_use_pyrethroid_file(), R/model_covariates.R): LLINs, and conventional
+# ITNs counting as 0.25 of an LLIN
+net_type_files <- c(pyrethroid = net_use_pyrethroid_file(selection_design()),
                     pbo = "data/clean/net_use_pbo_cube.tif",
                     dual_ai = "data/clean/net_use_dual_ai_cube.tif")
 

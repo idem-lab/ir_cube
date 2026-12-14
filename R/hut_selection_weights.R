@@ -30,11 +30,17 @@
 # fit defaults to temporary/hut_model/fits/final.rds. Writes
 # outputs/hut_model/selection_weights.csv: one row per net type and group
 # (West and Central Africa An. gambiae, East Africa An. gambiae, and An.
-# funestus of each), the median and 95% interval of w over the draws, and of
-# D (absolute survival difference, averaged over net age).
+# funestus of each), the posterior mean, median and 95% interval of w over
+# the draws, and the median and 95% interval of D (the survival difference,
+# averaged over net age). R/prep_net_use_selective.R takes the posterior means
+# of West and Central Africa An. gambiae (the groups differ by under 0.05).
 source("R/hut_model_functions.R")
 args <- commandArgs(TRUE)
-fit_file <- if (length(args)) args[1] else file.path(HUT_TMP, "fits", "final.rds")
+fit_file <- if (length(args)) {
+  args[1]
+} else {
+  file.path(HUT_TMP, "fits", "final.rds")
+}
 TAU <- 2.1
 
 draws <- readRDS(fit_file)$draws
@@ -87,15 +93,14 @@ rows <- lapply(seq_len(nrow(groups)), function(i) {
     group = groups$group[i],
     net_type = names(hazard),
     t(sapply(names(hazard), function(j) {
-      c(
-        summarise_draws(D[, j] / D[, "pyrethroid"]),
-        summarise_draws(D[, j])
-      )
+      w <- D[, j] / D[, "pyrethroid"]
+      c(mean(w), summarise_draws(w), summarise_draws(D[, j]))
     }))
   )
 })
 out <- do.call(rbind, rows)
 names(out)[-(1:2)] <- c(
+  "w_mean",
   "w_median",
   "w_lower",
   "w_upper",
