@@ -204,6 +204,27 @@ campaign_coverage <- campaign_coverages(
   c(rep(history_use, length(history_campaign_days)), net_use)
 )
 
+# the expected use on each of days (each on or after the last campaign) of
+# campaigns on days times giving nets to fractions coverages of people: the
+# nets of each campaign not replaced by a later one and still held
+expected_use <- function(days, times, coverages) {
+  n <- length(times)
+  not_replaced <- vapply(seq_len(n), function(j) {
+    if (j < n) prod(1 - coverages[(j + 1):n]) else 1
+  }, numeric(1))
+  vapply(days, function(day) {
+    sum(coverages * not_replaced * net_retained(day - times))
+  }, numeric(1))
+}
+# the mean use over the post_years after the switch's campaign (net_use the
+# night after it, then falling as nets are lost): the use the allocation
+# numbers of R/fig_ento_epi_impact.R cap annual mean net use at
+mean_post_use <- mean(expected_use(
+  switch_day:end_day,
+  campaign_days,
+  campaign_coverage
+))
+
 # --- design -------------------------------------------------------------------
 # The Sobol sequences are spacefillr 0.4.0's generate_sobol_owen_set(n, 4,
 # seed): the 4-D Sobol sequence with Owen scrambling (Burley's hash-based
@@ -564,8 +585,8 @@ emulated_y <- function(emulator, stratum, long, log_eir) {
 
 # the fraction of cases averted A = 1 - exp(y) of each row of long, relative to
 # the draw's pyrethroid-only net at k = 1: one row per draw and k, a column per
-# net type
-relative_averted <- function(long, y) {
+# net type; with that net's A in a_ref if keep_reference
+relative_averted <- function(long, y, keep_reference = FALSE) {
   long %>%
     select(draw, k, type) %>%
     mutate(a = 1 - exp(y)) %>%
@@ -574,7 +595,8 @@ relative_averted <- function(long, y) {
     mutate(reference = pyr[near(k, 1)]) %>%
     ungroup() %>%
     mutate(across(-c(draw, k, reference), ~ .x / reference)) %>%
-    select(-reference)
+    rename(a_ref = reference) %>%
+    select(-any_of(if (keep_reference) character() else "a_ref"))
 }
 
 # The effectiveness curves of every stratum and prevalence level of levels
@@ -582,8 +604,12 @@ relative_averted <- function(long, y) {
 # draw's pyrethroid-only net at k = 1 (relative_averted()), with residuals on y
 # if eps is given (columns stratum, prevalence, draw, type, eps). One row per
 # stratum, prevalence, draw and k; e (pyr), e_d (dual), e_pbo_east and
-# e_pbo_west (where long has those types)
-strata_curves <- function(emulator, long, levels, eps = NULL) {
+# e_pbo_west (where long has those types); if absolute, also the fraction of
+# cases averted by the draw's pyrethroid-only net at k = 1 (a_ref) and the
+# baseline cases per person per year at k (c0, the emulator's baseline smooth),
+# so that c0 a_ref e is the cases averted per person per year
+strata_curves <- function(emulator, long, levels, eps = NULL,
+                          absolute = FALSE) {
   levels %>%
     pmap_dfr(function(stratum, prevalence, log_eir) {
       y <- emulated_y(emulator, stratum, long, log_eir)
@@ -601,7 +627,14 @@ strata_curves <- function(emulator, long, levels, eps = NULL) {
           )$eps
       }
       # the curves, with the net types' columns renamed to e, e_d, ...
-      relative_averted(long, y) %>%
+      curves <- relative_averted(long, y, keep_reference = absolute)
+      if (absolute) {
+        curves$c0 <- exp(as.vector(predict(
+          emulator[[stratum]]$baseline,
+          data.frame(log_eir = log_eir, k = curves$k)
+        )))
+      }
+      curves %>%
         mutate(stratum = stratum, prevalence = prevalence) %>%
         select(
           stratum,
@@ -612,7 +645,9 @@ strata_curves <- function(emulator, long, levels, eps = NULL) {
             e = "pyr",
             e_d = "dual",
             e_pbo_east = "pbo_east",
-            e_pbo_west = "pbo_west"
+            e_pbo_west = "pbo_west",
+            a_ref = "a_ref",
+            c0 = "c0"
           ))
         )
     })

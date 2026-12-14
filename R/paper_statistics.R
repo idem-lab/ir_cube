@@ -5,8 +5,8 @@
 #   Rscript R/paper_statistics.R
 #
 # Run after R/fit_model.R, R/fig_illustrate_bioassay_variability.R,
-# R/two_stage_maps.R, R/validation_metrics.R, R/validation_level.R and
-# R/validation_change.R. Prints and writes:
+# R/two_stage_maps.R, R/validation_metrics.R, R/validation_level.R,
+# R/validation_change.R and R/fig_ento_epi_impact.R. Prints and writes:
 #   1. the full fit's sampler settings, and its convergence over every element
 #      of its draws (the chains kept, as `draws`): rank-normalised Rhat, and
 #      bulk and tail ESS (posterior; sampler_settings.csv, convergence.csv);
@@ -26,7 +26,12 @@
 #   7. the population at risk of malaria in Africa in 2025: as Fig. 5 weights
 #      its cells (population times PfPR2-10 in 2000), and as a head count of
 #      the people living within the limits of transmission
-#      (population_at_risk.csv).
+#      (population_at_risk.csv);
+#   8. the allocation of Fig. 5's nets: each cell given its more
+#      cost-effective net type instead of dual-AI nets everywhere, and the
+#      savings spent on nets for the gap to the cap on mean net use, at each
+#      delivery cost (outputs/epi_impact/fig5_allocation.csv, from
+#      allocation_summary(), R/fig_ento_epi_impact.R; allocation.csv).
 # The mechanistic model's parameters are summarised by R/summarise_posterior.R,
 # in-sample calibration by R/in_sample_calibration.R, the data (with the
 # countries) by R/summarise_data.R, the drivers by R/fig_covariate_effects.R,
@@ -240,3 +245,30 @@ cat(sprintf(paste("\n7. population at risk of malaria in Africa in 2025:",
                   "%.0f million; people within the limits of transmission",
                   "%.0f million\n"),
             population_at_risk / 1e6, head_count / 1e6))
+
+
+# 8. allocation of nets ----------------------------------------------------------
+
+# allocation_summary() (R/fig_ento_epi_impact.R): at each delivery cost, the
+# people in cells given pyrethroid-only nets, the savings, the nets they buy
+# for the coverage gap, and the change in cases averted over the years after
+# the campaign, at the same coverage, from the gap's new nets, and net; the
+# cases as posterior means with 95% credible intervals. Fewer than 0.1% of the
+# people given nets may take a cell beyond the cap (given_beyond_cap)
+allocation <- read.csv("outputs/epi_impact/fig5_allocation.csv")
+stopifnot(all(allocation$mean[allocation$quantity == "given_beyond_cap"] < 0.001))
+save_numbers(allocation, "allocation")
+cat("\n8. allocation: each cell given its more cost-effective net type instead",
+    "of dual-AI nets everywhere, the savings spent on nets for the coverage",
+    "gap (millions; cases over the years after the campaign, posterior mean",
+    "[95% credible interval]); delivery cost per net in USD\n")
+print(allocation %>%
+        filter(!quantity %in% c("gap_filled_max", "given_beyond_cap")) %>%
+        transmute(delivery, delivery_usd, quantity,
+                  millions = if_else(
+                    is.na(lower), sprintf("%.1f", mean / 1e6),
+                    sprintf("%.2f [%.2f, %.2f]", mean / 1e6, lower / 1e6,
+                            upper / 1e6))) %>%
+        pivot_wider(names_from = quantity, values_from = millions) %>%
+        as.data.frame(),
+      row.names = FALSE)

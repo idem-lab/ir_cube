@@ -37,17 +37,24 @@ stopifnot(stage %in% c("fit", "curves", "ratio_panel"))
 #               basis 10, REML. It takes prevalence without vector control (a
 #               map cell's PfPR in 2000, or a prevalence level) to the log EIR
 #               of the simulations
+#   baseline    log cases per person per year without the switch's campaign
+#               (branch 0, with the history's nets; floored as y's), a smooth
+#               of log EIR and k fitted to the stratum's burn-ins:
+#               te(log_eir, k), cubic regression splines, basis baseline_basis,
+#               REML. It turns the fractions of cases averted into cases (the
+#               allocation numbers of R/fig_ento_epi_impact.R)
 # Also printed: the range of the burn-ins' annual mean PfPR2-10 in the year
 # before the switch, with the history's nets. Validation: 5-fold
 # cross-validation by burn-in within each stratum (fold = Sobol index mod 5),
-# every burn-in's branches predicted from the fit without it, and by no-net run
-# within each stratum (fold = run number mod 5).
+# every burn-in's branches and baseline predicted from the fit without it, and
+# by no-net run within each stratum (fold = run number mod 5).
 # Reported held-out errors: in y; in A = 1 - exp(y), the fraction of cases
-# averted; and in logit prevalence without nets. The errors in A also by
-# prevalence band: each burn-in's prevalence without nets at its EIR (the
-# stratum's prevalence smooth), in the band of its nearest prevalence level
-# (breaks at the levels' midpoints, as the map's cells), from 2.5% to 65% (half
-# a band beyond the lowest and highest levels), the strata pooled.
+# averted; in logit prevalence without nets; and in log baseline cases. The
+# errors in A also by prevalence band: each burn-in's prevalence without nets
+# at its EIR (the stratum's prevalence smooth), in the band of its nearest
+# prevalence level (breaks at the levels' midpoints, as the map's cells), from
+# 2.5% to 65% (half a band beyond the lowest and highest levels), the strata
+# pooled.
 # Writes temporary/hut_model/sim/emulator.rds,
 # outputs/epi_impact/emulator_validation.csv,
 # outputs/epi_impact/emulator_validation_bands.csv and
@@ -173,6 +180,27 @@ if (stage == "fit") {
     fit[c("R", "Vp", "Ve", "Vc")] <- NULL
     fit
   }
+  # the baseline smooth: log cases per person per year without the switch's
+  # campaign (branch 0, with the history's nets), against log EIR and k, fitted
+  # to the stratum's burn-ins (one row each)
+  baseline_basis <- c(5, 4)
+  fit_baseline <- function(data) {
+    gam(
+      log(pmax(cases_0, floor_cases)) ~
+        te(log_eir, k, bs = "cr", k = baseline_basis),
+      data = data,
+      method = "REML"
+    )
+  }
+  baselines <- distinct(
+    nets,
+    stratum,
+    burn_in,
+    burn_in_index,
+    log_eir,
+    k,
+    cases_0
+  )
   # the prevalence smooth: logit PfPR2-10 without nets against log EIR
   fit_no_net <- function(data) {
     data$z <- qlogis(data$pfpr_2_10_last)
@@ -188,6 +216,7 @@ if (stage == "fit") {
         stratum == s
       ))),
       prevalence = fit_no_net(filter(no_nets, stratum == s)),
+      baseline = fit_baseline(filter(baselines, stratum == s)),
       log_eir_range = range(nets$log_eir[
         nets$stratum == s
       ]),
@@ -270,6 +299,26 @@ if (stage == "fit") {
     })
   })
 
+  # the baseline smooth: each fold of burn-ins held out in turn
+  baseline_cv <- map_dfr(strata$stratum, function(stratum_id) {
+    map_dfr(0:(n_folds - 1), function(test_fold) {
+      test <- filter(
+        baselines,
+        stratum == stratum_id,
+        burn_in_index %% n_folds == test_fold
+      )
+      train <- filter(
+        baselines,
+        stratum == stratum_id,
+        burn_in_index %% n_folds != test_fold
+      )
+      mutate(
+        test,
+        log_c_hat = as.vector(predict(fit_baseline(train), test))
+      )
+    })
+  })
+
   # the held-out errors by stratum and with the strata pooled ("all")
   rmse <- function(x) sqrt(mean(x^2))
   no_net_rmse <- no_net_cv %>%
@@ -293,14 +342,28 @@ if (stage == "fit") {
       a_max_abs = max(abs(a_hat - a)),
       .groups = "drop"
     ) %>%
-    left_join(no_net_rmse, by = "stratum")
+    left_join(no_net_rmse, by = "stratum") %>%
+    left_join(
+      baseline_cv %>%
+        mutate(stratum = as.character(stratum)) %>%
+        bind_rows(mutate(baseline_cv, stratum = "all")) %>%
+        group_by(stratum) %>%
+        summarise(
+          baseline_log_cases_rmse = rmse(
+            log_c_hat - log(pmax(cases_0, floor_cases))
+          ),
+          .groups = "drop"
+        ),
+      by = "stratum"
+    )
   write_csv(
     validation,
     file.path(epi_dir("outputs"), "emulator_validation.csv")
   )
   cat(
     "\nHeld-out error (5-fold CV by burn-in). y: log(cases with the campaign / without), no units; a: fraction of cases",
-    "averted, 1 - exp(y), no units; prevalence: logit PfPR2-10 without nets:\n"
+    "averted, 1 - exp(y), no units; prevalence: logit PfPR2-10 without nets; baseline: log cases per person per",
+    "year without the campaign:\n"
   )
   print(as.data.frame(validation), digits = 3, row.names = FALSE)
 
@@ -442,9 +505,14 @@ if (stage == "fit") {
 # in Fig. 5, the break-even k* of each draw, where e(k) = e* e_d(k) (break_even
 # and break_even_susceptibility() of R/net_effectiveness.R: 1 = none, dual-AI
 # nets more cost-effective at every k).
+# Also the baseline cases c0 per person per year at k (the emulator's baseline
+# smooth) and a_ref, the A of the draw's pyrethroid-only net at k = 1, so that
+# c0 a_ref e is the cases averted per person per year.
 # Writes temporary/hut_model/fig5/curves_<region>.rds (stratum_curves: every
 # stratum, prevalence, draw and k; levels: each stratum's log EIR at each
-# prevalence level; break_even) and outputs/epi_impact/k_star_<region>.csv.
+# prevalence level; break_even; campaign_coverage, the fraction of people given
+# nets by the switch's campaign; post_years; use_after and mean_use, net use the
+# night after that campaign and its mean over the post_years) and outputs/epi_impact/k_star_<region>.csv.
 if (stage == "curves") {
   source("R/net_effectiveness.R")
   region <- args[2]
@@ -498,8 +566,14 @@ if (stage == "curves") {
   }
 
   # A at every draw, k and type, per stratum and level; relative to the draw's
-  # pyrethroid-only net at k = 1
-  stratum_curves <- strata_curves(emulator, draws_long, stratum_eirs)
+  # pyrethroid-only net at k = 1; with that net's A (a_ref) and the baseline
+  # cases (c0), for the allocation numbers of R/fig_ento_epi_impact.R
+  stratum_curves <- strata_curves(
+    emulator,
+    draws_long,
+    stratum_eirs,
+    absolute = TRUE
+  )
 
   # the strata averaged with equal weight; the break-even k* of each draw at
   # each prevalence level
@@ -522,7 +596,15 @@ if (stage == "curves") {
       region = region,
       levels = stratum_eirs,
       stratum_curves = stratum_curves,
-      break_even = break_even
+      break_even = break_even,
+      # the fraction of people given nets by the switch's campaign, and the
+      # years over which cases are counted
+      campaign_coverage = campaign_coverage[length(campaign_coverage)],
+      post_years = post_years,
+      # net use the night after the switch's campaign, and its mean over the
+      # post_years
+      use_after = net_use,
+      mean_use = mean_post_use
     ),
     file.path(fig5_dir, paste0("curves_", region, ".rds"))
   )
@@ -589,6 +671,21 @@ if (stage == "curves") {
     group_by(prevalence, k) %>%
     summarise(
       across(c(e, e_d, e_pbo_east, e_pbo_west), median),
+      .groups = "drop"
+    ) %>%
+    as.data.frame() %>%
+    print(digits = 3, row.names = FALSE)
+  cat(
+    "\nCases per person per year without the switch's campaign (c0), and averted by it with pyrethroid-only and",
+    "dual-AI nets, at k = 0, 0.5, 1 by PfPR (posterior mean, strata averaged):\n"
+  )
+  stratum_curves %>%
+    filter(round(k, 2) %in% c(0, 0.5, 1)) %>%
+    group_by(prevalence, k) %>%
+    summarise(
+      c0 = mean(c0),
+      averted_pyr = mean(c0 * a_ref * e),
+      averted_dual = mean(c0 * a_ref * e_d),
       .groups = "drop"
     ) %>%
     as.data.frame() %>%
