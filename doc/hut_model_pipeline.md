@@ -51,6 +51,9 @@ R/check_greta_distributions.R` checks the two custom distributions against R's d
 - On RunPod: `run_pod_job.sh`'s `hut_fits` jobs run a list of fits (with `--ml`, each with its stepping-stone rungs
   and their sum), several at a time; `irpod hut-sync` uploads the model data and `irpod hut-fetch` the results
   (`docker/README.md`). A fit or rung needs about 2.4 cores.
+- `Rscript R/hut_selection_weights.R`: the selection weights of PBO and dual-AI nets relative to pyrethroid-only
+  LLINs from the final fit (#78) -> `outputs/hut_model/selection_weights.csv`, which `R/prep_net_use_selective.R`
+  turns into the IR cube's net use covariate.
 
 ## 3. Checks and supplement figures
 

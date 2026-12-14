@@ -26,7 +26,8 @@
 # this script was installed with.
 set -euo pipefail
 aws=$HOME/.local/share/irpod/venv/bin/aws
-volume=0f6xjzaxch
+# the network volume's id (docker/README.md, "Pods and volume")
+volume=3jvlrzir9v
 remote=s3://$volume/ir_cube
 s3() {
   "$aws" --profile runpod --region eu-ro-1 \

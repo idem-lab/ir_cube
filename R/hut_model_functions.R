@@ -3,7 +3,9 @@
 # draws, the hut-trial log-likelihoods, and the final model in R for posterior
 # predictive simulation, with the count statistics the checks score. The model
 # itself, in greta, is in R/hut_model.R. Base R where sourced: the scripts load
-# the packages (the tidyverse) the functions call.
+# the packages (the tidyverse) the functions call. clamp() is R/functions.R's
+# (sourced here).
+source("R/functions.R")
 
 # ---- paths -------------------------------------------------------------------
 # Run scripts from the repository root:
@@ -70,9 +72,6 @@ wash <- function(colours, white_fraction = 0.35) {
   rgb_values <- col2rgb(colours) / 255
   rgb(t(1 - (1 - white_fraction) * (1 - rgb_values)))
 }
-
-# x clamped elementwise to the interval range, c(lower, upper)
-clamp <- function(x, range) pmin(pmax(x, range[1]), range[2])
 
 # The log of the mean of exp(lw), for log weights lw, by the log-sum-exp trick:
 # exp(lw) can overflow or underflow, so the weights are taken relative to the

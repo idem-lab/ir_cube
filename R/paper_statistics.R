@@ -5,8 +5,8 @@
 #   Rscript R/paper_statistics.R
 #
 # Run after R/fit_model.R, R/fig_illustrate_bioassay_variability.R,
-# R/two_stage_maps.R, R/validation_metrics.R, R/validation_level.R and
-# R/validation_change.R. Prints and writes:
+# R/two_stage_maps.R, R/validation_metrics.R, R/validation_level.R,
+# R/validation_change.R and R/fig_ento_epi_impact.R. Prints and writes:
 #   1. the full fit's sampler settings, and its convergence over every element
 #      of its draws (the chains kept, as `draws`): rank-normalised Rhat, and
 #      bulk and tail ESS (posterior; sampler_settings.csv, convergence.csv);
@@ -17,7 +17,8 @@
 #      (fit_hyper_intervals(); hyperparameters.csv);
 #   4. cross-validation coverage of the central 50% and 95% predictive
 #      intervals and mean PIT, per model and test (outputs/cv_summary.csv;
-#      cv_calibration.csv);
+#      cv_calibration.csv), and the distance and years from each held-out
+#      bioassay to its nearest training bioassay, per test (cv_nearest.csv);
 #   5. the cross-validation bars as a % of their panel's ceiling
 #      (cv_of_ceiling.csv);
 #   6. the +-1 SD ranges of estimates of a true mortality of 50%, from
@@ -26,7 +27,12 @@
 #   7. the population at risk of malaria in Africa in 2025: as Fig. 5 weights
 #      its cells (population times PfPR2-10 in 2000), and as a head count of
 #      the people living within the limits of transmission
-#      (population_at_risk.csv).
+#      (population_at_risk.csv);
+#   8. the allocation of Fig. 5's nets: each cell given its more
+#      cost-effective net type instead of dual-AI nets everywhere, and the
+#      savings spent on nets for the gap to the cap on mean net use, at each
+#      delivery cost (outputs/epi_impact/fig5_allocation.csv, from
+#      allocation_summary(), R/fig_ento_epi_impact.R; allocation.csv).
 # The mechanistic model's parameters are summarised by R/summarise_posterior.R,
 # in-sample calibration by R/in_sample_calibration.R, the data (with the
 # countries) by R/summarise_data.R, the drivers by R/fig_covariate_effects.R,
@@ -130,6 +136,34 @@ cv_calibration <- read.csv("outputs/cv_summary.csv") %>%
   arrange(experiment, model)
 save_numbers(cv_calibration, "cv_calibration")
 print(cv_calibration %>% mutate(across(where(is.double), ~ signif(.x, 3))))
+
+# the distance and years from each held-out bioassay to its nearest training
+# bioassay (filled on the nearest-neighbour model's rows, one per held-out
+# bioassay)
+cv_nearest <- read.csv("outputs/cv_scores.csv") %>%
+  filter(!is.na(nearest_km)) %>%
+  mutate(year_gap = year - nearest_year) %>%
+  group_by(experiment) %>%
+  summarise(n = n(),
+            median_km = median(nearest_km),
+            km_lower_quartile = quantile(nearest_km, 0.25),
+            km_upper_quartile = quantile(nearest_km, 0.75),
+            median_year_gap = median(year_gap),
+            year_gap_lower_quartile = quantile(year_gap, 0.25),
+            year_gap_upper_quartile = quantile(year_gap, 0.75),
+            .groups = "drop")
+save_numbers(cv_nearest, "cv_nearest")
+cat("\n   distance (km) and years from each held-out bioassay to its nearest",
+    "training bioassay, per test: median [interquartile range]\n")
+print(cv_nearest %>%
+        transmute(experiment, n,
+                  km = sprintf("%.0f [%.0f, %.0f]", median_km,
+                               km_lower_quartile, km_upper_quartile),
+                  years = sprintf("%g [%g, %g]", median_year_gap,
+                                  year_gap_lower_quartile,
+                                  year_gap_upper_quartile)) %>%
+        as.data.frame(),
+      row.names = FALSE)
 
 
 # 5. variance explained as a % of the ceiling ---------------------------------------
@@ -240,3 +274,30 @@ cat(sprintf(paste("\n7. population at risk of malaria in Africa in 2025:",
                   "%.0f million; people within the limits of transmission",
                   "%.0f million\n"),
             population_at_risk / 1e6, head_count / 1e6))
+
+
+# 8. allocation of nets ----------------------------------------------------------
+
+# allocation_summary() (R/fig_ento_epi_impact.R): at each delivery cost, the
+# people in cells given pyrethroid-only nets, the savings, the nets they buy
+# for the coverage gap, and the change in cases averted over the years after
+# the campaign, at the same coverage, from the gap's new nets, and net; the
+# cases as posterior means with 95% credible intervals. Fewer than 0.1% of the
+# people given nets may take a cell beyond the cap (given_beyond_cap)
+allocation <- read.csv("outputs/epi_impact/fig5_allocation.csv")
+stopifnot(all(allocation$mean[allocation$quantity == "given_beyond_cap"] < 0.001))
+save_numbers(allocation, "allocation")
+cat("\n8. allocation: each cell given its more cost-effective net type instead",
+    "of dual-AI nets everywhere, the savings spent on nets for the coverage",
+    "gap (millions; cases over the years after the campaign, posterior mean",
+    "[95% credible interval]); delivery cost per net in USD\n")
+print(allocation %>%
+        filter(!quantity %in% c("gap_filled_max", "given_beyond_cap")) %>%
+        transmute(delivery, delivery_usd, quantity,
+                  millions = if_else(
+                    is.na(lower), sprintf("%.1f", mean / 1e6),
+                    sprintf("%.2f [%.2f, %.2f]", mean / 1e6, lower / 1e6,
+                            upper / 1e6))) %>%
+        pivot_wider(names_from = quantity, values_from = millions) %>%
+        as.data.frame(),
+      row.names = FALSE)

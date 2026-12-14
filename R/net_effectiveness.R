@@ -4,7 +4,7 @@
 # R/fig_ento_epi_impact.R, R/cost_effective_maps.R, R/net_sim_emulator.R curves,
 # R/net_sim_emulator.R ratio_panel, R/fig_epi_impact_supplement.R tornado and
 # R/fig_epi_impact_supplement.R sensitivity_maps; needs the tidyverse
-# (R/packages.R) and clamp() (R/hut_model_functions.R)
+# (R/packages.R) and clamp() (R/functions.R)
 
 # The break-even effectiveness of a pyrethroid-only net (#75). For a fixed
 # budget, a net of price P with delivery cost D (the cost of delivering a net,

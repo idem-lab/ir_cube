@@ -66,11 +66,14 @@ init_covariate_matrix <- function(cells, design = selection_design(),
 #   trend_years  g_dom(t) and g_ag(t) are both linear in the year, 0 in
 #                trend_years[1] (the baseline year) and 1 in trend_years[2],
 #                continuing on the same line after it (1.17 in 2030)
-#   net_w        the net use column is use times the share of nets that are
-#                pyrethroid-only, conventional ITNs weighted by net_w, their
-#                exposure relative to an LLIN (#26; R/prep_net_use_pyrethroid.R,
-#                R/net_type_weight.R), from MITN run 06, the run of the net
-#                crop by type (2000-2025)
+#   net_w        the exposure of a conventional ITN relative to an LLIN (#26;
+#                R/net_type_weight.R). The net use column is net use weighted
+#                by each net type's selection relative to a pyrethroid-only
+#                LLIN (#78; R/prep_net_use_selective.R): pyrethroid-only
+#                nets, conventional ITNs weighted by net_w
+#                (R/prep_net_use_pyrethroid.R), plus PBO and dual-AI nets with
+#                the weights of R/hut_selection_weights.R, from MITN run 06,
+#                the run of the net crop by type (2000-2025)
 # Net use and IRS have no trend.
 selection_design <- function() {
   list(pop_d_half = 270, trend_years = c(1995, 2025), net_w = 0.25)
@@ -171,14 +174,22 @@ selection_time_varying <- function(cells, baseline_year, end_year,
   out
 }
 
-# The net use cube of the design (design$net_w)
+# The net use cube of the design: weighted by net type (#78), its
+# pyrethroid-only nets with conventional ITNs weighted by design$net_w
 net_use_file <- function(design) {
-  file <- sprintf("data/clean/net_use_pyrethroid_cube_w%.2f.tif",
-                  design$net_w)
+  stopifnot(design$net_w == 0.25)
+  file <- "data/clean/net_use_selective_cube.tif"
   if (!file.exists(file)) {
-    stop(file, " not found; run R/prep_net_use_pyrethroid.R")
+    stop(file, " not found; run R/prep_net_use_pyrethroid.R and ",
+         "R/prep_net_use_selective.R")
   }
   file
+}
+
+# The pyrethroid-only net use cube of the design (R/prep_net_use_pyrethroid.R):
+# LLINs, and conventional ITNs weighted by design$net_w
+net_use_pyrethroid_file <- function(design) {
+  sprintf("data/clean/net_use_pyrethroid_cube_w%.2f.tif", design$net_w)
 }
 
 # The crop layers at mask cells `cells`, cells x selection_crop_names

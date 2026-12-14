@@ -74,11 +74,16 @@ years_plot <- 2000:2030
 # of its draws at or below each knot (below, cells x knots), for its posterior
 # probability of exceeding any break-even susceptibility k* (the maps;
 # cost_effective_class()), or a mixture of them, by interpolation. So a change
-# in the effectiveness curves or in k* needs no rerun. The cells are processed
+# in the effectiveness curves or in k* needs no rerun, except for the
+# allocation: each cell's net type at each delivery cost of allocation$costs
+# (allocate(), from the posterior-mean curves of the break-even difference),
+# and the sums in 2025 of the hat functions weighted by allocation_weights(),
+# for the allocation numbers (allocation_summary()). The cells are processed
 # in chunks of chunk_size cells, each holding all the draws of its cells; the
 # results do not depend on it
 compute_epi_draws <- function(years_plot, net_type_files, llin_weights,
-                              prevalence_breaks, chunk_size = 1250) {
+                              prevalence_breaks, allocation,
+                              chunk_size = 1250) {
   terraOptions(todisk = TRUE)
   baseline_year <- 1995
   years_all <- baseline_year:max(years_plot)
@@ -108,8 +113,9 @@ compute_epi_draws <- function(years_plot, net_type_files, llin_weights,
     rast("data/clean/country_raster.tif"), cells)$country_name)
   cells <- cells[!is.na(country)]
   country <- country[!is.na(country)]
+  at_cells_na <- function(x) as.matrix(terra::extract(x, cells))
   at_cells <- function(x) {
-    values <- as.matrix(terra::extract(x, cells))
+    values <- at_cells_na(x)
     values[is.na(values)] <- 0
     values
   }
@@ -128,6 +134,17 @@ compute_epi_draws <- function(years_plot, net_type_files, llin_weights,
   map_2025 <- at_cells(ir[["2025"]])[, 1]
   band <- findInterval(at_cells(pr2000)[, 1], prevalence_breaks) + 1
   n_bands <- length(prevalence_breaks) + 1
+  # for the allocation (allocation_weights()): each cell's region, population
+  # in 2025 within the limits of transmission, and its share of the coverage
+  # gap, the population at risk times the use short of the cap, over all cells'
+  regions <- country_region_lookup()
+  east <- regions$region[match(country, regions$country_name)] %in%
+    c("Eastern Africa", "Southern Africa") | country %in% "Sudan"
+  in_limits <- !is.na(at_cells_na(rast("data/clean/pfpr_water_mask.tif"))[, 1])
+  population_2025 <- at_cells(pop_all[["2025"]])[, 1] * in_limits
+  use_2025 <- at_cells(rast(allocation$use_file)[["nets_2025"]])[, 1]
+  gap <- people_2025 * in_limits * pmax(allocation$cap - use_2025, 0)
+  gap_share <- gap / sum(gap)
   rm(people, weight_people, population_at_risk, nets_by_type, selected, ir,
      pop_all, pr2000)
 
@@ -208,6 +225,44 @@ compute_epi_draws <- function(years_plot, net_type_files, llin_weights,
     }), ncol = 6)
   }
 
+  # The allocation (#75 follow-up): each cell's net type, pyrethroid-only
+  # (TRUE) where the posterior mean, over its 2025 susceptibility k (draws x
+  # cells) and the hut-model draws, of the break-even difference e - e*(D) e_d
+  # is positive: more effective coverage per dollar. difference: knots x
+  # (bands of the East, then of West and Central), the strata averaged
+  allocate <- function(k, difference, rows) {
+    knots_k <- split_knots(k, n_knots)
+    lower <- as.vector(knots_k$lower)
+    curve <- (band[rows] + n_bands * !east[rows])[as.vector(col(k))]
+    at_k <- difference[cbind(lower + 1, curve)] *
+      (1 - as.vector(knots_k$upper_share)) +
+      difference[cbind(lower + 2, curve)] * as.vector(knots_k$upper_share)
+    colMeans(matrix(at_k, nrow(k))) > 0
+  }
+  # the weights of one delivery cost's sums (cells x 6): population in the
+  # cells given pyrethroid-only nets, for the cases at fixed coverage
+  # (switch_<region>); and the people given nets per dollar of savings spent
+  # on the coverage gap, by the net type of the cell (gap_pyr_<region>,
+  # gap_dual_<region>)
+  allocation_columns <- c("switch_east", "switch_west", "gap_pyr_east",
+                          "gap_pyr_west", "gap_dual_east", "gap_dual_west")
+  allocation_weights <- function(pyr, rows, prices) {
+    east_rows <- east[rows]
+    west_rows <- !east_rows
+    dual <- !pyr
+    per_dollar <- gap_share[rows] * allocation$people_per_net
+    weights <- cbind(
+      switch_east = population_2025[rows] * pyr * east_rows,
+      switch_west = population_2025[rows] * pyr * west_rows,
+      gap_pyr_east = per_dollar * pyr * east_rows / prices[["pyrethroid"]],
+      gap_pyr_west = per_dollar * pyr * west_rows / prices[["pyrethroid"]],
+      gap_dual_east = per_dollar * dual * east_rows / prices[["dual_ai"]],
+      gap_dual_west = per_dollar * dual * west_rows / prices[["dual_ai"]]
+    )
+    stopifnot(identical(colnames(weights), allocation_columns))
+    weights
+  }
+
   # the sums of a group of cells (rows of the cells above): the draws of all
   # their cells and years, a chunk of cells at a time, then weighted and summed
   group_sums <- function(group) {
@@ -216,6 +271,10 @@ compute_epi_draws <- function(years_plot, net_type_files, llin_weights,
     empty <- array(0, c(n_draws, n_knots, n_bands, length(years_plot)))
     sums <- list(basis_2000 = empty, basis_use = empty, basis_use_pbo = empty,
                  basis_use_dual_ai = empty)
+    allocation_sums <- lapply(allocation$costs, function(cost) {
+      array(0, c(n_draws, n_knots, n_bands, 6))
+    })
+    allocated <- vector("list", length(chunks))
     stats <- vector("list", length(chunks))
     below <- vector("list", length(chunks))
     for (i in seq_along(chunks)) {
@@ -266,7 +325,18 @@ compute_epi_draws <- function(years_plot, net_type_files, llin_weights,
           sums[[w]][, , , j] <- sums[[w]][, , , j] + sums_j[, , , w]
         }
       }
-      rm(k, chunk)
+      # the allocation at each delivery cost, and its sums in 2025
+      k_2025 <- matrix(k[, , index_2025], n_draws)
+      allocated[[i]] <- matrix(vapply(allocation$costs, function(cost) {
+        allocate(k_2025, cost$difference, rows)
+      }, logical(length(rows))), length(rows))
+      for (d in seq_along(allocation$costs)) {
+        allocation_sums[[d]] <- allocation_sums[[d]] +
+          basis_sums(k_2025, allocation_weights(allocated[[i]][, d], rows,
+                                                allocation$costs[[d]]$prices),
+                     band[rows])
+      }
+      rm(k, k_2025, chunk)
       if (i %% 5 == 0) {
         message(format(Sys.time(), "%H:%M:%S"), " cells ", min(group), "-",
                 max(group), ": ", i, " of ", length(chunks), " chunks")
@@ -274,10 +344,15 @@ compute_epi_draws <- function(years_plot, net_type_files, llin_weights,
     }
     sums$stats <- do.call(rbind, stats)
     sums$below <- do.call(rbind, below)
+    sums$allocation <- lapply(allocation_sums, function(x) {
+      dimnames(x) <- list(NULL, NULL, NULL, allocation_columns)
+      x
+    })
+    sums$allocated <- do.call(rbind, allocated)
     sums
   }
 
-  # in one process: 6 h with OpenBLAS (8 threads), 23 GB at peak
+  # in one process: 7.3 h with OpenBLAS (8 threads), 22.2 GB at peak
   invisible(gc())
   message(format(Sys.time(), "%H:%M:%S"), " drawing ", length(cells), " cells")
   sums <- group_sums(seq_along(cells))
@@ -292,15 +367,24 @@ compute_epi_draws <- function(years_plot, net_type_files, llin_weights,
     use_weight_dual_ai = colSums(weight_use$dual_ai),
     n_draws = n_draws,
     cells = as_tibble(sums$stats),
-    below = sums$below
+    below = sums$below,
+    allocation = list(
+      sums = sums$allocation,
+      pyrethroid = sums$allocated,
+      east = east,
+      population_2025 = population_2025,
+      gap_share = gap_share,
+      gap = gap,
+      use_2025 = use_2025
+    )
   )
 }
 
 # net use by type (R/prep_net_use_pyrethroid.R): MITN run 06 use times each
 # group's share of the net crop in the admin 1 unit. The pyrethroid-only nets
-# are the model's (net_use_file(), R/model_covariates.R): LLINs, and
-# conventional ITNs counting as 0.25 of an LLIN
-net_type_files <- c(pyrethroid = net_use_file(selection_design()),
+# (net_use_pyrethroid_file(), R/model_covariates.R): LLINs, and conventional
+# ITNs counting as 0.25 of an LLIN
+net_type_files <- c(pyrethroid = net_use_pyrethroid_file(selection_design()),
                     pbo = "data/clean/net_use_pbo_cube.tif",
                     dual_ai = "data/clean/net_use_dual_ai_cube.tif")
 
@@ -325,15 +409,67 @@ llin_weights <- unlist(readRDS("temporary/ingredient_weights.RDS"))
 # the bands of PfPR in 2000 nearest each prevalence level, between their
 # midpoints
 prevalence_breaks <- head(prevalence_levels, -1) + diff(prevalence_levels) / 2
+# The allocation (#75 follow-up): each cell given the net type with more
+# effective coverage per dollar, pyrethroid-only or dual-AI, at each delivery
+# cost, instead of dual-AI nets everywhere. Its numbers (allocation_summary()):
+# at fixed coverage, the savings and the change in cases averted; and with the
+# savings spent on nets for the coverage gap, the cells' population at risk
+# times their net use in 2025 (MITN run 06, all nets, an annual mean) short of
+# the cap, in proportion to it. The cap is the mean use over the three years
+# after a campaign that brings use to 80% (mean_use, R/net_sim_functions.R;
+# nets lost as in the simulations). Campaign nets are one per people_per_net
+# people (WHO's quantification for universal coverage campaigns: two people a
+# net, allowing for households of odd size), and each net is given to
+# people_per_net people
+campaign_use <- lapply(setNames(nm = regions), function(region) {
+  readRDS(file.path(fig5_dir, paste0("curves_", region, ".rds")))[
+    c("campaign_coverage", "post_years", "use_after", "mean_use")
+  ]
+})
+stopifnot(identical(campaign_use$east, campaign_use$west))
+campaign_use <- campaign_use$east
+allocation_cap <- campaign_use$mean_use
+people_per_net <- 1.8
+allocation_use_file <- "data/clean/net_use_run06_cube.tif"
+# each region's posterior-mean break-even difference e - e*(D) e_d, the strata
+# averaged: knots (k = 0, 0.01, ..., 1) x prevalence levels
+break_even_difference <- function(region, e_star) {
+  difference <- stratum_curves[[region]] %>%
+    group_by(prevalence, k) %>%
+    summarise(difference = mean(e - e_star * e_d), .groups = "drop") %>%
+    arrange(prevalence, k)
+  stopifnot(identical(unique(difference$prevalence), prevalence_levels),
+            nrow(difference) == 101 * length(prevalence_levels))
+  matrix(difference$difference, 101)
+}
+allocation <- list(
+  use_file = allocation_use_file,
+  cap = allocation_cap,
+  people_per_net = people_per_net,
+  costs = lapply(delivery_costs, function(cost) {
+    e_star <- net_break_even(cost)
+    list(
+      difference = cbind(break_even_difference("east", e_star),
+                         break_even_difference("west", e_star)),
+      prices = c(
+        pyrethroid = cost_value("net_price", "pyrethroid_only") + cost,
+        dual_ai = cost_value("net_price", "dual_ai") + cost
+      )
+    )
+  })
+)
 draws <- cached_figure_data(
   "temporary/fig_ento_epi_impact_draws.rds", compute_epi_draws,
   args = list(years_plot = years_plot, net_type_files = net_type_files,
               llin_weights = llin_weights,
-              prevalence_breaks = prevalence_breaks),
+              prevalence_breaks = prevalence_breaks,
+              allocation = allocation),
   sources = c("R/packages.R", "R/functions.R", "R/model_covariates.R",
               "R/bioassay_subset.R", "R/two_stage_predictions.R"),
   inputs = c(ir_map_files("llin_effective", years_plot), net_type_files,
-             two_stage_figure_inputs(names(llin_weights)))
+             two_stage_figure_inputs(names(llin_weights)),
+             allocation_use_file, "data/clean/pfpr_water_mask.tif",
+             "data/raw/UNSD — Methodology.csv")
 )
 # the last year of net use data
 latest_nets <- max(as.numeric(str_remove(
@@ -613,6 +749,130 @@ write_step(tibble(delivery = delivery, delivery_low = delivery_costs[["low"]],
                   delivery_high = delivery_costs[["high"]],
                   break_even = break_even),
            "fig5_delivery_cost.csv", "fig5", epi_dir("outputs"))
+
+# The allocation's numbers at each delivery cost, each a posterior mean and
+# credible interval over the draws of susceptibility, each paired with a
+# hut-model draw (the draws of the curves, recycled), with cases over the
+# simulations' post_years after the campaign:
+#   population_pyrethroid  people in the cells given pyrethroid-only nets
+#   savings_usd            the cost of their campaign nets as dual-AI minus as
+#                          pyrethroid-only nets (one net per people_per_net)
+#   cases_fixed_coverage   the change in cases averted there at the same
+#                          coverage: sum of population x c0 a_ref (e - e_d)
+#   new_nets               the nets the savings buy for the coverage gap,
+#                          each cell's share of the savings at its net type's
+#                          price
+#   cases_gap              the cases these nets avert: people given nets x c0
+#                          a_ref e (or e_d) / the fraction of people given nets
+#                          by the simulations' campaign, a constant effect per
+#                          person given a net up to the cap
+#   cases_net              cases_gap + cases_fixed_coverage
+#   gap_filled_max         the most of any cell's people short of the cap
+#                          given nets (population x (cap - use), over the
+#                          mean use of a net given, mean_use / use_after);
+#                          above 1 where nearly all of a cell's people are at
+#                          risk, since the gap is weighted by population at
+#                          risk
+#   given_beyond_cap       the fraction of people given nets who take a cell
+#                          beyond the cap: near 0 for the cap to hold
+# c0 a_ref e and c0 a_ref e_d are the cases averted per person per year by
+# pyrethroid-only and dual-AI nets (R/net_sim_emulator.R curves), the strata
+# averaged
+allocation_summary <- function(allocation_draws, allocation) {
+  costs <- allocation$costs
+  coverage <- campaign_use$campaign_coverage
+  years <- campaign_use$post_years
+  # each region's cases averted per person per year by a net type: hut-model
+  # draws x (knots x prevalence levels)
+  cases_curves <- lapply(setNames(nm = regions), function(region) {
+    curves <- stratum_curves[[region]] %>%
+      group_by(draw, prevalence, k) %>%
+      summarise(pyrethroid = mean(c0 * a_ref * e),
+                dual_ai = mean(c0 * a_ref * e_d), .groups = "drop") %>%
+      arrange(prevalence, k, draw)
+    n_hut <- n_distinct(curves$draw)
+    list(pyrethroid = matrix(curves$pyrethroid, n_hut),
+         dual_ai = matrix(curves$dual_ai, n_hut))
+  })
+  n_hut <- nrow(cases_curves$east$pyrethroid)
+  n_ir <- dim(allocation_draws$sums[[1]])[1]
+  hut_draw <- (seq_len(n_ir) - 1) %% n_hut + 1
+  # each draw's sum of a weight column's hat functions times a curve
+  curve_sum <- function(sums, column, curve) {
+    rowSums(matrix(sums[, , , column], n_ir) * curve[hut_draw, ])
+  }
+  # the people short of the cap, as people given nets: each adds mean_use /
+  # use_after of a person's use over the years
+  population <- allocation_draws$population_2025
+  short <- population * pmax(allocation$cap - allocation_draws$use_2025, 0) /
+    (campaign_use$mean_use / campaign_use$use_after)
+  map_dfr(seq_along(costs), function(d) {
+    sums <- allocation_draws$sums[[d]]
+    prices <- costs[[d]]$prices
+    pyr <- allocation_draws$pyrethroid[, d]
+    population_pyrethroid <- sum(population[pyr])
+    savings <- population_pyrethroid / allocation$people_per_net *
+      (prices[["dual_ai"]] - prices[["pyrethroid"]])
+    cell_price <- if_else(pyr, prices[["pyrethroid"]], prices[["dual_ai"]])
+    # check: each draw's sums add up to the cells' weights
+    stopifnot(
+      isTRUE(all.equal(sum(sums[1, , , c("switch_east", "switch_west")]),
+                       population_pyrethroid)),
+      isTRUE(all.equal(sum(sums[1, , , c("gap_pyr_east", "gap_pyr_west",
+                                          "gap_dual_east", "gap_dual_west")]),
+                       sum(allocation_draws$gap_share *
+                             allocation$people_per_net / cell_price)))
+    )
+    new_nets <- savings * sum(allocation_draws$gap_share / cell_price)
+    given <- savings * allocation_draws$gap_share * allocation$people_per_net /
+      cell_price
+    fixed <- years * (
+      curve_sum(sums, "switch_east", cases_curves$east$pyrethroid -
+                  cases_curves$east$dual_ai) +
+        curve_sum(sums, "switch_west", cases_curves$west$pyrethroid -
+                    cases_curves$west$dual_ai))
+    gap <- years * savings / coverage * (
+      curve_sum(sums, "gap_pyr_east", cases_curves$east$pyrethroid) +
+        curve_sum(sums, "gap_pyr_west", cases_curves$west$pyrethroid) +
+        curve_sum(sums, "gap_dual_east", cases_curves$east$dual_ai) +
+        curve_sum(sums, "gap_dual_west", cases_curves$west$dual_ai))
+    draws_of <- list(cases_fixed_coverage = fixed, cases_gap = gap,
+                     cases_net = gap + fixed)
+    bind_rows(
+      tibble(quantity = c("population_pyrethroid", "savings_usd", "new_nets",
+                          "gap_filled_max", "given_beyond_cap"),
+             mean = c(population_pyrethroid, savings, new_nets,
+                      max(given[short > 0] / short[short > 0]),
+                      sum(pmax(given - short, 0)) / sum(given)),
+             lower = NA_real_, upper = NA_real_),
+      tibble(quantity = names(draws_of),
+             mean = map_dbl(draws_of, mean),
+             lower = map_dbl(draws_of, quantile, (1 - interval) / 2),
+             upper = map_dbl(draws_of, quantile, (1 + interval) / 2))
+    ) %>%
+      mutate(delivery = names(costs)[d], delivery_usd = delivery_costs[[d]],
+             .before = 1)
+  })
+}
+allocation_numbers <- allocation_summary(draws$allocation, allocation)
+write_step(allocation_numbers, "fig5_allocation.csv", "fig5",
+           epi_dir("outputs"))
+cat(sprintf(paste0("\nAllocation: each cell given the more cost-effective net",
+                   " instead of dual-AI nets everywhere (savings in USD;",
+                   " cases over %d years; savings spent on the gap to %.1f%%",
+                   " mean net use; posterior mean [%.0f%% credible",
+                   " interval]):\n"),
+            campaign_use$post_years,
+            100 * allocation$cap, 100 * interval))
+allocation_numbers %>%
+  mutate(text = if_else(
+    is.na(lower),
+    sprintf("%s: %s %.4g", delivery, quantity, mean),
+    sprintf("%s: %s %.4g [%.4g, %.4g]", delivery, quantity, mean, lower,
+            upper)
+  )) %>%
+  pull(text) %>%
+  cat(sep = "\n")
 
 # percentages: a mean with its credible interval
 with_interval <- function(mean, lower, upper) {

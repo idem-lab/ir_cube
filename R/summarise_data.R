@@ -1,11 +1,11 @@
 # summarise the bioassay data: numbers of records, mosquitoes tested (total and
-# median per bioassay), unique locations, location-years and countries, and
-# year range, for the full collated dataset and for the modelled subset,
-# overall, by insecticide class and by insecticide type; and the records each
-# processing step removes, in R/prep_bioassays.R (summed over sources) and in
-# subset_modelled_bioassays(). Writes outputs/data_summary.csv and, in
-# outputs/paper_statistics/ (not committed), countries.csv, attrition.csv and
-# subset_steps.csv
+# median per bioassay), records whose number tested was imputed, unique
+# locations, location-years and countries, and year range, for the full
+# collated dataset and for the modelled subset, overall, by insecticide class
+# and by insecticide type; and the records each processing step removes, in
+# R/prep_bioassays.R (summed over sources) and in subset_modelled_bioassays().
+# Writes outputs/data_summary.csv and, in outputs/paper_statistics/ (not
+# committed), countries.csv, attrition.csv and subset_steps.csv
 
 # load packages and functions
 source("R/packages.R")
@@ -28,6 +28,7 @@ summarise_bioassays <- function(data) {
       records = n(),
       mosquitoes = sum(mosquito_number),
       median_tested = median(mosquito_number),
+      imputed_tested = sum(n_imputed),
       locations = n_distinct(latitude, longitude),
       location_years = n_distinct(latitude, longitude, year),
       countries = n_distinct(country_name),

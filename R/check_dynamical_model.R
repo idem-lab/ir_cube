@@ -124,8 +124,8 @@ loglik_r <- extraDistr::dbbinom(df$died, df$mosquito_number, alpha = a,
 
 cat(sprintf("free parameters %d, log density %.10g\n", n_free, ld_all))
 p_diff <- max(abs(p_greta - p_r))
-logit_diff <- max(abs(qlogis(pmin(pmax(p_greta, 1e-12), 1 - 1e-12)) -
-                        qlogis(pmin(pmax(p_r, 1e-12), 1 - 1e-12))))
+logit_diff <- max(abs(qlogis(clamp(p_greta, c(1e-12, 1 - 1e-12))) -
+                        qlogis(clamp(p_r, c(1e-12, 1 - 1e-12)))))
 rho_diff <- max(abs(rho_greta - rho_r))
 loglik_diff <- ld_all - ld_one - sum(loglik_r[-1])
 cat(sprintf("p: max abs diff %.3g, max logit diff %.3g (range %.3g-%.3g)\n",
@@ -175,7 +175,7 @@ cell_country_index <- match(map_rows$country_name,
                             dimnames(logit_init_all)[[2]])
 x_years <- map_x(covariates, seq_len(nrow(map_rows)),
                  max(map_years) - baseline_year + 1)
-clamp <- function(l) pmin(pmax(l, qlogis(1e-12)), qlogis(1 - 1e-12))
+logit_range <- qlogis(c(1e-12, 1 - 1e-12))
 map_difference <- 0
 map_smooths <- cell_smooths(parameters,
                             prediction_basis(model_options$smooth,
@@ -193,7 +193,9 @@ for (k in seq_along(types)) {
     l_rows <- c(dynamical_logit(parameters, rows, df, x_cell_years,
                                 cell_years_index))
     l_map <- c(dyn[[as.character(y - baseline_year + 1)]])
-    map_difference <- max(map_difference, abs(clamp(l_map) - clamp(l_rows)))
+    map_difference <- max(map_difference,
+                          abs(clamp(l_map, logit_range) -
+                                clamp(l_rows, logit_range)))
   }
 }
 cat(sprintf("map path vs plain R, logit, %d cells x %d types x %d years: max abs diff %.3g\n",

@@ -1,5 +1,5 @@
-# A check of the two custom greta distributions (R/functions.R, R/hut_model.R)
-# against R's densities, at fixed values:
+# A check of the two custom greta distributions (R/functions.R) against R's
+# densities, at fixed values:
 #   beta_binomial_icc(size, p, rho, weight)
 #       against extraDistr::dbbinom() with shapes p (1 / rho - 1) and (1 - p)
 #       (1 / rho - 1), p clipped to [p_floor, 1 - p_floor]; with p 0 and 1,
