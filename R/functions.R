@@ -48,6 +48,9 @@ sample_mode <- function(x) {
   ux[which.max(tabulate(match(x, ux)))]
 }
 
+# x clamped elementwise to the interval range, c(lower, upper)
+clamp <- function(x, range) pmin(pmax(x, range[1]), range[2])
+
 # ---- the beta-binomial in greta ----------------------------------------------
 # A greta distribution of counts x of `size` (e.g. mosquitoes tested),
 # beta-binomial with mean p and overdispersion rho, the intra-class correlation
@@ -116,6 +119,55 @@ beta_binomial_icc_distribution <- R6::R6Class(
         dag
       )
       weighted(beta_binomial, self$weight)
+    }
+  )
+)
+
+# ---- the negative binomial on the log scale in greta -------------------------
+# Counts x, negative binomial with log mean eta and size phi: TensorFlow
+# Probability's negative binomial with logits eta - log phi. Its negative
+# binomial with total_count phi and logits l has mean phi exp(l), so logits eta
+# - log phi give mean exp(eta), and the mean stays on the log scale throughout.
+# greta's negative_binomial(size, prob) takes prob = phi / (phi + exp(eta)),
+# which rounds to 1 when a large insecticide term makes eta very negative, and
+# its log density is then -Inf where the count's is finite. `weight` as for
+# beta_binomial_icc(). Used by the hut model (R/hut_model.R); built on
+# greta::.internals (greta 0.6). R/check_greta_distributions.R checks it against
+# dnbinom().
+negative_binomial_log <- function(eta, phi, weight = 1, dim = NULL) {
+  greta::.internals$nodes$constructors$distrib(
+    "negative_binomial_log",
+    eta,
+    phi,
+    weight,
+    dim
+  )
+}
+
+negative_binomial_log_distribution <- R6::R6Class(
+  "negative_binomial_log_distribution",
+  inherit = greta::.internals$nodes$node_classes$distribution_node,
+  public = list(
+    weight = 1,
+    initialize = function(eta, phi, weight, dim) {
+      stopifnot(is.numeric(weight), length(weight) == 1, weight >= 0)
+      as_greta_array <- greta::.internals$greta_arrays$as.greta_array
+      eta <- as_greta_array(eta)
+      phi <- as_greta_array(phi)
+      dim <- greta::.internals$checks$check_dims(eta, phi, target_dim = dim)
+      super$initialize("negative_binomial_log", dim, discrete = TRUE)
+      self$add_parameter(eta, "eta")
+      self$add_parameter(phi, "phi")
+      self$weight <- weight
+    },
+    tf_distrib = function(parameters, dag) {
+      tfp <- reticulate::import("tensorflow_probability")
+      phi <- parameters$phi
+      negative_binomial <- tfp$distributions$NegativeBinomial(
+        total_count = phi,
+        logits = parameters$eta - tensorflow::tf$math$log(phi)
+      )
+      weighted(negative_binomial, self$weight)
     }
   )
 )

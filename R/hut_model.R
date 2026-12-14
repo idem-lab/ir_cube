@@ -25,59 +25,14 @@
 # ---- greta extensions --------------------------------------------------------
 # greta extensions for the hut model: two count distributions that greta does
 # not have in the form the model needs, and the cubic B-spline basis as a greta
-# operation. The beta-binomial with an intra-class correlation,
-# beta_binomial_icc(), shared with the IR cube model, is in R/functions.R
-# (sourced here); the negative binomial on the log scale and the basis are
-# below. Both distributions take `weight`, a fixed power on the likelihood (the
-# log density times weight, by R/functions.R's weighted()) for the stepping
-# stones; weight = 1 leaves the log density as it is. Built on
-# greta::.internals (greta 0.6).
+# operation. The distributions, the beta-binomial with an intra-class
+# correlation, beta_binomial_icc(), shared with the IR cube model, and the
+# negative binomial on the log scale, negative_binomial_log(), are in
+# R/functions.R (sourced here); the basis is below. Both distributions take
+# `weight`, a fixed power on the likelihood (the log density times weight, by
+# R/functions.R's weighted()) for the stepping stones; weight = 1 leaves the log
+# density as it is. Built on greta::.internals (greta 0.6).
 source("R/functions.R")
-
-# Counts x, negative binomial with log mean eta and size phi: TensorFlow
-# Probability's negative binomial with logits eta - log phi. Its negative
-# binomial with total_count phi and logits l has mean phi exp(l), so logits eta
-# - log phi give mean exp(eta), and the mean stays on the log scale throughout.
-# greta's negative_binomial(size, prob) takes prob = phi / (phi + exp(eta)),
-# which rounds to 1 when a large insecticide term makes eta very negative, and
-# its log density is then -Inf where the count's is finite.
-negative_binomial_log <- function(eta, phi, weight = 1, dim = NULL) {
-  greta::.internals$nodes$constructors$distrib(
-    "negative_binomial_log",
-    eta,
-    phi,
-    weight,
-    dim
-  )
-}
-
-negative_binomial_log_distribution <- R6::R6Class(
-  "negative_binomial_log_distribution",
-  inherit = greta::.internals$nodes$node_classes$distribution_node,
-  public = list(
-    weight = 1,
-    initialize = function(eta, phi, weight, dim) {
-      stopifnot(is.numeric(weight), length(weight) == 1, weight >= 0)
-      as_greta_array <- greta::.internals$greta_arrays$as.greta_array
-      eta <- as_greta_array(eta)
-      phi <- as_greta_array(phi)
-      dim <- greta::.internals$checks$check_dims(eta, phi, target_dim = dim)
-      super$initialize("negative_binomial_log", dim, discrete = TRUE)
-      self$add_parameter(eta, "eta")
-      self$add_parameter(phi, "phi")
-      self$weight <- weight
-    },
-    tf_distrib = function(parameters, dag) {
-      tfp <- reticulate::import("tensorflow_probability")
-      phi <- parameters$phi
-      negative_binomial <- tfp$distributions$NegativeBinomial(
-        total_count = phi,
-        logits = parameters$eta - tensorflow::tf$math$log(phi)
-      )
-      weighted(negative_binomial, self$weight)
-    }
-  )
-)
 
 # The cubic B-spline basis (Cox-de Boor) at each element of the column vector x,
 # on the clamped knot vector `knots` (nb + 4 knots), x clamped to [knots[1],

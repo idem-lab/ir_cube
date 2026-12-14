@@ -31,12 +31,13 @@ and `docker push`.
 
 ## Pods and volume
 
-Network volume `ir-cube` (id `0f6xjzaxch`, EU-RO-1, 50 GB, about $3.50 a
-month), mounted at `/workspace`. Under `/workspace/ir_cube/`: `data/`,
+A network volume, mounted at `/workspace`: `ir-cube-insample` (id
+`3jvlrzir9v`, EU-RO-1, 20 GB, about $1.40 a month), the `volume` of
+`docker/irpod`. Under `/workspace/ir_cube/`: `data/`,
 `temporary/` (the RDS inputs),
 `outputs/` (`bioassay_rho*.csv`) and `jobs/`; for the hut-trial model,
 `hut_model/model_data/` and `net_sim/`. Pods must be in EU-RO-1 to
-mount it.
+mount it, and `irpod` uses EU-RO-1's S3 endpoint.
 
 | pod | threads | one fit, 4 chains, 2000 + 3000 | cost per fit |
 |---|---|---|---|

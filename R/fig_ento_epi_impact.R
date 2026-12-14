@@ -277,7 +277,7 @@ compute_epi_draws <- function(years_plot, net_type_files, llin_weights,
     sums
   }
 
-  # in one process: 6 h with OpenBLAS (8 threads), 23 GB at peak
+  # in one process: 7.3 h with OpenBLAS (8 threads), 22.2 GB at peak
   invisible(gc())
   message(format(Sys.time(), "%H:%M:%S"), " drawing ", length(cells), " cells")
   sums <- group_sums(seq_along(cells))

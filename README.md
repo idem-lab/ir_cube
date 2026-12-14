@@ -62,8 +62,8 @@ Running order of scripts:
 33. fig_ir_map_2000_2030.R
 34. fig_ento_epi_impact.R: Fig. 5, as part of `R/run_fig5.sh`, which
     first makes its effectiveness curves from the hut-trial model and
-    the transmission simulations. Draws from the two-stage posterior (6
-    h and 23 GB in one process; preload OpenBLAS, as for
+    the transmission simulations. Draws from the two-stage posterior
+    (7.3 h and 22.2 GB at peak in one process; preload OpenBLAS, as for
     `two_stage_maps.R`)
 35. fig_epi_impact_supplement.R, after `R/run_fig5.sh`: also the stages
     `classes_2025`, `symons_conversion` (which needs MAP’s files, below)

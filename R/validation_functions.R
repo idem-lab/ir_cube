@@ -15,7 +15,9 @@
 # the rest of the validation code already uses. What they add is the p / rho
 # parameterisation used by beta_binomial_icc() in R/functions.R, rather than
 # the shape parameters extraDistr takes; see R/check_validation_functions.R for
-# checks that the reparameterisation is right.
+# checks that the reparameterisation is right. clamp() is R/functions.R's
+# (sourced here).
+source("R/functions.R")
 
 
 # beta-binomial primitives ------------------------------------------------
@@ -24,8 +26,8 @@
 # being no overdispersion) to the beta distribution shape parameters, solving
 #   p = a / (a + b), rho = 1 / (a + b + 1)
 bb_shape <- function(p, rho, epsilon = 1e-10) {
-  p <- pmin(pmax(p, epsilon), 1 - epsilon)
-  rho <- pmin(pmax(rho, epsilon), 1 - epsilon)
+  p <- clamp(p, c(epsilon, 1 - epsilon))
+  rho <- clamp(rho, c(epsilon, 1 - epsilon))
   total <- 1 / rho - 1
   list(a = p * total,
        b = (1 - p) * total)
@@ -160,7 +162,7 @@ ppd_pit <- function(summary, n_rep = 100) {
 
 # residual z scores, for plotting against covariates and space
 pit_to_z <- function(pit) {
-  qnorm(pmin(pmax(pit, 1e-10), 1 - 1e-10))
+  qnorm(clamp(pit, c(1e-10, 1 - 1e-10)))
 }
 
 
