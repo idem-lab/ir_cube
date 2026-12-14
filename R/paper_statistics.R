@@ -17,7 +17,8 @@
 #      (fit_hyper_intervals(); hyperparameters.csv);
 #   4. cross-validation coverage of the central 50% and 95% predictive
 #      intervals and mean PIT, per model and test (outputs/cv_summary.csv;
-#      cv_calibration.csv);
+#      cv_calibration.csv), and the distance and years from each held-out
+#      bioassay to its nearest training bioassay, per test (cv_nearest.csv);
 #   5. the cross-validation bars as a % of their panel's ceiling
 #      (cv_of_ceiling.csv);
 #   6. the +-1 SD ranges of estimates of a true mortality of 50%, from
@@ -135,6 +136,34 @@ cv_calibration <- read.csv("outputs/cv_summary.csv") %>%
   arrange(experiment, model)
 save_numbers(cv_calibration, "cv_calibration")
 print(cv_calibration %>% mutate(across(where(is.double), ~ signif(.x, 3))))
+
+# the distance and years from each held-out bioassay to its nearest training
+# bioassay (filled on the nearest-neighbour model's rows, one per held-out
+# bioassay)
+cv_nearest <- read.csv("outputs/cv_scores.csv") %>%
+  filter(!is.na(nearest_km)) %>%
+  mutate(year_gap = year - nearest_year) %>%
+  group_by(experiment) %>%
+  summarise(n = n(),
+            median_km = median(nearest_km),
+            km_lower_quartile = quantile(nearest_km, 0.25),
+            km_upper_quartile = quantile(nearest_km, 0.75),
+            median_year_gap = median(year_gap),
+            year_gap_lower_quartile = quantile(year_gap, 0.25),
+            year_gap_upper_quartile = quantile(year_gap, 0.75),
+            .groups = "drop")
+save_numbers(cv_nearest, "cv_nearest")
+cat("\n   distance (km) and years from each held-out bioassay to its nearest",
+    "training bioassay, per test: median [interquartile range]\n")
+print(cv_nearest %>%
+        transmute(experiment, n,
+                  km = sprintf("%.0f [%.0f, %.0f]", median_km,
+                               km_lower_quartile, km_upper_quartile),
+                  years = sprintf("%g [%g, %g]", median_year_gap,
+                                  year_gap_lower_quartile,
+                                  year_gap_upper_quartile)) %>%
+        as.data.frame(),
+      row.names = FALSE)
 
 
 # 5. variance explained as a % of the ceiling ---------------------------------------
