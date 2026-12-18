@@ -31,6 +31,15 @@ covariate_label <- function(covariate) {
   )
 }
 
+# mark the LLIN pyrethroids with an asterisk, as in the maps
+llin_pyrethroid_names <- c("Alpha-cypermethrin",
+                           "Deltamethrin",
+                           "Permethrin")
+llin_pyrethroid_star <- function(insecticide) {
+  paste0(insecticide,
+         ifelse(insecticide %in% llin_pyrethroid_names, "*", ""))
+}
+
 # make into tibbles for plotting
 mean_tibble <- sims$effect_type %>%
   apply(2:3, mean) %>%
@@ -154,7 +163,8 @@ overall_stats_effect_grid <- overall_stats %>%
     high = "red"
   ) +
   scale_x_discrete(
-    position = "top"
+    position = "top",
+    labels = llin_pyrethroid_star
   ) +
   scale_alpha_continuous(
     range = c(0.2, 1)
@@ -261,50 +271,66 @@ regression_grid <- stats %>%
     colour = grey(0.5)
   ) +
   scale_fill_gradient(
-    low = "white",
-    high = "red"
+    low = grey(0.985),
+    high = "red",
+    transform = "sqrt",
+    limits = c(0, max(stats$mean)),
+    labels = scales::label_number(drop0trailing = TRUE)
   ) +
   scale_x_discrete(
-    position = "top"
+    position = "top",
+    labels = llin_pyrethroid_star
   ) +
-  scale_alpha_continuous(
-    range = c(0.2, 1)
+  scale_y_discrete(
+    expand = expansion(0)
   ) +
   theme_minimal() +
-  xlab("") +
-  ylab("") +
+  labs(x = NULL, y = NULL) +
   theme(
     axis.text.x = element_text(
       angle = 45,
       hjust = 0,
-      vjust = 0)
+      vjust = 0),
+    panel.grid = element_blank()
   )
 
-# plot the combined and specific selection pressures
-
-# suppress some plot elements in each
+# plot the combined and specific selection pressures, with the colour on a
+# square-root scale from off-white (so tiles with no pressure still show
+# against the background) to red; two versions: every covariate (for the
+# supplement), and a compact one (for the main text, below)
 max_pressure <- max(c(overall_stats$mean_scaled,
                       combined_stats$mean_scaled,
                       stats$mean_scaled))
-fill_scale <- scale_fill_gradient(low = "white",
+fill_scale <- scale_fill_gradient(low = grey(0.985),
                                   high = "red",
-                                  limits = c(0, max_pressure))
-loadings_figure <- (overall_stats_effect_grid +
-    fill_scale +
-    theme(legend.position = "none",
-          plot.title.position = "plot")) +
-(combined_effect_grid +
-    fill_scale +
-   theme(axis.text.x = element_blank(),
-         legend.position = "none",
-         plot.title.position = "plot")) +  
-  (effect_grid +
-     fill_scale +
-     theme(axis.text.x = element_blank(),
-           plot.title.position = "plot")) +
-  plot_layout(nrow = 3, heights = c(1, 3, 9)) +
-  plot_annotation(tag_levels = 'A') &
-  theme(plot.tag = element_text(size = 12))
+                                  transform = "sqrt",
+                                  limits = c(0, max_pressure),
+                                  breaks = c(0.001, 0.01, 0.05, 0.1),
+                                  labels = scales::label_number(drop0trailing = TRUE))
+
+# suppress some plot elements in each, drop the empty axis titles and the
+# padding around the tiles so each panel's height is its number of rows, and
+# show one legend for the whole figure
+make_loadings_figure <- function(effect_grid) {
+  rows <- c(1,
+            nlevels(combined_stats$covariate_type),
+            nlevels(effect_grid$data$covariate))
+  (overall_stats_effect_grid +
+     fill_scale) +
+    (combined_effect_grid +
+       fill_scale +
+       theme(axis.text.x = element_blank())) +
+    (effect_grid +
+       fill_scale +
+       theme(axis.text.x = element_blank())) +
+    plot_layout(nrow = 3, heights = rows, guides = "collect") &
+    scale_y_discrete(expand = expansion(0)) &
+    labs(x = NULL, y = NULL) &
+    theme(plot.margin = margin(4, 5.5, 4, 5.5),
+          panel.grid = element_blank())
+}
+
+loadings_figure <- make_loadings_figure(effect_grid)
 
 ggsave(
   "figures/covariate_loadings.png",
@@ -312,8 +338,42 @@ ggsave(
   bg = "white",
   scale = 0.8,
   width = 8,
-  height = 8
-)  
+  height = 6.4
+)
+
+crops <- setdiff(levels(stats$covariate),
+                 c("LLIN use", "IRS coverage", "Human population"))
+# a compact version: the crops other than cereal crops and cotton averaged
+# (not summed: panel B has the sum over all crops) into one row, "Other
+# crops", which also takes in the model's own "Other crops" covariate
+averaged_crops <- setdiff(crops, c("Cereal crops", "Cotton"))
+averaged_stats <- stats %>%
+  mutate(covariate = as.character(covariate),
+         covariate = if_else(covariate %in% averaged_crops,
+                             "Other crops",
+                             covariate)) %>%
+  group_by(covariate, insecticide) %>%
+  summarise(mean_scaled = mean(mean_scaled), .groups = "drop")
+averaged_order <- averaged_stats %>%
+  group_by(covariate) %>%
+  summarise(mean_scaled = mean(mean_scaled)) %>%
+  arrange(mean_scaled) %>%
+  pull(covariate)
+averaged_stats <- averaged_stats %>%
+  mutate(covariate = factor(covariate, levels = averaged_order))
+cat("\ncrops averaged into Other crops:", averaged_crops, "\n")
+
+averaged_effect_grid <- effect_grid +
+  rename(averaged_stats, `Average\nselection\npressure` = mean_scaled)
+averaged_figure <- make_loadings_figure(averaged_effect_grid)
+ggsave(
+  "figures/covariate_loadings_averaged_crops.png",
+  averaged_figure,
+  bg = "white",
+  scale = 0.8,
+  width = 8,
+  height = 4.3 + 0.26 * (nlevels(averaged_stats$covariate) - 5)
+)
 
 ggsave(
   "figures/covariate_loadings_effect_size.png",
@@ -369,3 +429,4 @@ print(data.frame(covariate = drivers$covariate,
                  percent_of_selection = with_interval("percent_of_selection"),
                  effect_at_highest = with_interval("effect_at_highest")),
       row.names = FALSE, right = FALSE)
+
